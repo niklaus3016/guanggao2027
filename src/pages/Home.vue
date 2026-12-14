@@ -1328,7 +1328,7 @@ const handleWatchAd = async () => {
     
     // 调用后端发放金币接口，传递ecpm、广告位ID和设备ID
     const deviceId = getDeviceId();
-    const rewardResponse = await rewardGold(userId.value, empId.value, result.ecpm, result.slotId, deviceId);
+    const rewardResponse = await rewardGold(userId.value, empId.value, result.ecpm, result.slotId, deviceId, (result as any).platform);
     
     if (rewardResponse.success && rewardResponse.data) {
       const earned = rewardResponse.data.gold;

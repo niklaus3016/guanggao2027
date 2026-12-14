@@ -1208,7 +1208,8 @@ export function useAdManager(config: AdConfig) {
           console.log('✅ CSJ 广告奖励到达，真实 eCPM:', result?.ecpm);
           resolveFallback({
             ecpm: result?.ecpm || 0,  // CSJ 走真实 eCPM
-            slotId: result?.slotId || CSJ_SLOT_ID
+            slotId: result?.slotId || CSJ_SLOT_ID,
+            platform: 'csj' as const
           });
         });
 

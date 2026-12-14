@@ -306,7 +306,7 @@ export async function getUserInfo(userId: string, employeeId: string): Promise<A
  * @param deviceId 设备ID
  * @returns 发放的金币数量和当前月金币总数
  */
-export async function rewardGold(userId: string, employeeId: string, ecpm: number, slotId: string, deviceId: string): Promise<ApiResponse<GoldReward>> {
+export async function rewardGold(userId: string, employeeId: string, ecpm: number, slotId: string, deviceId: string, platform?: string): Promise<ApiResponse<GoldReward>> {
   // 开发模式下使用模拟数据
   if (USE_MOCK_DATA) {
     return new Promise((resolve) => {
@@ -326,12 +326,15 @@ export async function rewardGold(userId: string, employeeId: string, ecpm: numbe
     });
   }
 
+  const body: Record<string, any> = { userId, employeeId, ecpm, slotId, deviceId };
+  if (platform) body.platform = platform;
+
   return await apiRequest<GoldReward>('/api/employee/reward-gold', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ userId, employeeId, ecpm, slotId, deviceId }),
+    body: JSON.stringify(body),
   });
 }
 
