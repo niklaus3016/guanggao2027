@@ -5,6 +5,27 @@ import { sendRedPacket, recordAdView, getPoolStatus, getUserTickets } from '../a
 
 // CSJ 兜底广告位（GroMore 聚合位）
 const CSJ_SLOT_ID = '104883519';
+const CSJ_PRELOAD_MIN_INTERVAL = 30_000; // CSJ 预加载防抖：30s 内不重复调 loadRewardVideoAd
+let lastCsjPreloadTime = 0;
+
+/**
+ * CSJ 后台预加载（带 30s 防抖）
+ * 冷启动、CSJ 兜底成功后都可以调，GroMore waterfall 提前跑完缓存视频
+ */
+function triggerCsjPreload(from: string) {
+  const now = Date.now();
+  if (now - lastCsjPreloadTime < CSJ_PRELOAD_MIN_INTERVAL) {
+    console.log(`⏭️ CSJ 预加载防抖（${from}），距上次 ${Math.round((now - lastCsjPreloadTime)/1000)}s < 30s`);
+    return;
+  }
+  lastCsjPreloadTime = now;
+  try {
+    console.log(`🚀 CSJ 后台预加载（${from}）: ${CSJ_SLOT_ID}`);
+    CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID });
+  } catch (e) {
+    console.warn(`CSJ 后台预加载失败（${from}）:`, e);
+  }
+}
 
 declare global {
   interface Window {
@@ -889,6 +910,8 @@ export function useAdManager(config: AdConfig) {
         setTimeout(() => {
           console.log('📱 原生环境 SDK 就绪，开始预加载广告');
           preloadNextAd();
+          // 同时并行启动 CSJ 后台预加载（GroMore waterfall 提前跑）
+          triggerCsjPreload('冷启动');
         }, 500);
         
         return;
@@ -1152,6 +1175,8 @@ export function useAdManager(config: AdConfig) {
   };
 
   // ===== CSJ 兜底函数（百度两轮全挂后调用） =====
+  // 优化：冷启动已并行触发过 triggerCsjPreload，GroMore waterfall 提前跑
+  // 这里 loadRewardVideoAd 如果缓存已就绪，原生层会立即回调 onVideoDownloadSuccess → 秒 show
   const tryCsjFallback = (): Promise<{ ecpm: number; slotId: string }> => {
     return new Promise(async (resolveFallback, rejectFallback) => {
       const sessionId = currentSessionId;
@@ -1190,33 +1215,54 @@ export function useAdManager(config: AdConfig) {
       let rewardListenerHandle: any = null;
       let adCloseListenerHandle: any = null;
       let adFailedListenerHandle: any = null;
+      let videoDownloadHandle: any = null;
       let debugLogHandle: any = null;
 
       const cleanupListeners = () => {
         try { rewardListenerHandle && rewardListenerHandle.remove && rewardListenerHandle.remove(); } catch {}
         try { adCloseListenerHandle && adCloseListenerHandle.remove && adCloseListenerHandle.remove(); } catch {}
         try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
+        try { videoDownloadHandle && videoDownloadHandle.remove && videoDownloadHandle.remove(); } catch {}
         try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
       };
 
+      // CSJ 兜底：成功后再预热一次，为用户下一次兜底做准备
+      const preloadNext = () => {
+        try { triggerCsjPreload('CSJ成功后'); } catch {}
+      };
+
       try {
-        // 注册 CSJ 监听器
+        // 奖励到达 → resolve
         rewardListenerHandle = await CsjAd.addListener('onRewardVerify', (result: any) => {
           if (!checkSession()) return;
           rewardArrived = true;
           cleanupListeners();
+          preloadNext(); // 预热下一次
           console.log('✅ CSJ 广告奖励到达，真实 eCPM:', result?.ecpm);
           resolveFallback({
-            ecpm: result?.ecpm || 0,  // CSJ 走真实 eCPM
+            ecpm: result?.ecpm || 0,
             slotId: result?.slotId || CSJ_SLOT_ID,
             platform: 'csj' as const
           });
         });
 
+        // 视频缓存就绪 → 立即 show（如果冷启动预加载已成功，这个事件几乎秒触发）
+        videoDownloadHandle = await CsjAd.addListener('onVideoDownloadSuccess', () => {
+          if (!checkSession()) return;
+          console.log('📺 CSJ 视频已就绪，立即显示');
+          CsjAd.showRewardVideoAd().catch(e => {
+            console.error('CSJ showRewardVideoAd 失败:', e);
+            if (!rewardArrived) {
+              cleanupListeners();
+              rejectFallback(new Error('CSJ 显示失败'));
+            }
+          });
+        });
+
+        // 广告关闭但无奖励 → 中途退出
         adCloseListenerHandle = await CsjAd.addListener('onAdClose', () => {
           if (!checkSession()) return;
-          if (rewardArrived) return;  // 奖励已到，忽略关闭回调
-          // 给 onRewardArrived 一个窗口期，超时则视为中途退出
+          if (rewardArrived) return;
           setTimeout(() => {
             if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
               adClosedWithoutReward = true;
@@ -1227,6 +1273,7 @@ export function useAdManager(config: AdConfig) {
           }, 3000);
         });
 
+        // 加载失败
         adFailedListenerHandle = await CsjAd.addListener('onAdFailed', (err: any) => {
           if (!checkSession()) return;
           cleanupListeners();
@@ -1234,35 +1281,24 @@ export function useAdManager(config: AdConfig) {
           rejectFallback(new Error('CSJ 加载失败: ' + (err?.error || err?.code || 'unknown')));
         });
 
+        // 调试日志
         debugLogHandle = await CsjAd.addListener('onCsjDebugLog', (data: any) => {
           if (data?.tag === 'ECPM' || data?.tag === 'REWARD' || data?.tag === 'ERROR') {
             console.log(`[CSJ-DEBUG ${data.tag}] ${data.message}`);
           }
         });
 
-        // 加载 CSJ 广告
-        console.log('🔄 开始加载 CSJ 兜底广告:', CSJ_SLOT_ID);
-        await CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID });
+        // 触发 load（如果冷启动预缓存已就绪，原生层会立即触发 onVideoDownloadSuccess → 秒 show）
+        console.log('🔄 触发 CSJ 兜底广告:', CSJ_SLOT_ID);
+        CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID }).catch((err: any) => {
+          console.warn('CSJ loadRewardVideoAd 回调异常（事件监听器会处理）:', err);
+        });
 
-        // 等一下看是否加载成功
-        await new Promise(r => setTimeout(r, 2000));
-
-        const csjReady = await CsjAd.isReady();
-        if (!csjReady.ready) {
-          cleanupListeners();
-          console.warn('CSJ 广告加载后未就绪');
-          rejectFallback(new Error('CSJ 广告未就绪'));
-          return;
-        }
-
-        // 显示 CSJ 广告
-        console.log('📺 显示 CSJ 兜底广告');
-        await CsjAd.showRewardVideoAd();
-
-        // 设置超时保护：60 秒内没有任何回调就放弃
+        // 60s 超时兜底（防止任何事件都没回调）
         setTimeout(() => {
           if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
             cleanupListeners();
+            if (!rewardArrived) preloadNext();
             rejectFallback(new Error('CSJ 广告超时'));
           }
         }, 60000);
