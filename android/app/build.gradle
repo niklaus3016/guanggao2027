@@ -82,7 +82,7 @@ dependencies {
     
     // 百度广告 SDK 依赖的 JAR 文件
     implementation files('libs/android-query-full.0.26.7.jar')
-    implementation files('libs/okhttp-3.9.0.jar')
+    // okhttp 已由穿山甲 SDK 引入 (3.12.1)，不再手动添加
     
     // 百度广告 SDK 依赖
     implementation 'com.google.android.gms:play-services-ads-identifier:18.0.1'
