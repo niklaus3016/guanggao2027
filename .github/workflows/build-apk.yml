@@ -58,8 +58,8 @@ jobs:
         KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: |
         if [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
-          echo "ERROR: KEYSTORE_PASSWORD or KEY_ALIAS secret is not set"
-          exit 1
+          echo "⚠️ KEYSTORE_PASSWORD or KEY_ALIAS secret not set, skipping SHA1 extraction"
+          exit 0
         fi
         
         echo ""
@@ -72,7 +72,7 @@ jobs:
           echo "SHA1: $sha1_value"
           echo "SHA1 (no colon): $(echo $sha1_value | tr -d ':')"
         else
-          echo "ERROR: Failed to extract SHA1"
+          echo "⚠️ Failed to extract SHA1 (non-fatal):"
           echo "$keytool_output"
         fi
         echo "======================================"
