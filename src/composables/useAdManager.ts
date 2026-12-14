@@ -641,7 +641,7 @@ export function useAdManager(config: AdConfig) {
     });
   };
 
-  // 预加载下一个广告（策略：两轮轮询所有广告位，一轮失败休息2000ms再第二轮）
+  // 预加载下一个广告（策略：一轮串行所有广告位，全挂直接放弃走 CSJ 兜底）
   const preloadNextAd = async (): Promise<void> => {
     // 如果已经在预加载，返回现有的Promise
     if (isPreloading && preloadingPromise) {
@@ -655,70 +655,51 @@ export function useAdManager(config: AdConfig) {
     }
     
     isPreloading = true;
-    console.log('🚀 开始预加载任务（策略：两轮全量轮询，轮间休息2000ms）');
+    console.log('🚀 开始预加载任务（策略：一轮串行全量，全挂直接 CSJ）');
     
     // 创建新的预加载Promise
     preloadingPromise = (async () => {
       const totalStartTime = Date.now();
-      let foundAd = false;
       
-      // 两轮全量轮询
       const allSlots = Object.values(AD_GROUPS).flat();
-      const TOTAL_ROUNDS = 2;
-      const ROUND_DELAY = 2000; // 轮间休息 2000ms
-      console.log(`📊 两轮全量轮询：每轮${allSlots.length}个，共${TOTAL_ROUNDS}轮`);
+      console.log(`📊 一轮全量轮询，共 ${allSlots.length} 个广告位`);
       
-      for (let round = 1; round <= TOTAL_ROUNDS; round++) {
-        // ========== 每轮都跑全量 ==========
-        const roundSlots = allSlots;
-        console.log(`\n🔄 ====== 预加载第 ${round}/${TOTAL_ROUNDS} 轮开始（${roundSlots.length}个位） ======`);
-        const roundStartTime = Date.now();
-        const ROUND_TIMEOUT = 30000; // 单轮总超时30秒
-        
-        for (let i = 0; i < roundSlots.length; i++) {
-          // 检查单轮总超时
-          if (Date.now() - roundStartTime > ROUND_TIMEOUT) {
-            console.log(`⏱️ 第${round}轮预加载超时（30秒），终止本轮`);
-            break;
-          }
-          
-          const slotId = roundSlots[i];
-          console.log(`🔄 第${round}轮 串行 [${i + 1}/${roundSlots.length}]: ${slotId}`);
-          
-          const isReady = await preloadSingleSlot(slotId);
-          
-          if (isReady) {
-            preloadedAd = {
-              slotId: slotId,
-              isReady: true,
-              loadedAt: Date.now()
-            };
-            console.log(`🎉 第${round}轮预加载成功: ${slotId}`);
-            resetBaiduCircuit(); // ← 百度有填充！重置熔断
-            foundAd = true;
-            break;
-          }
-          
-          // 当前广告位返回失败后，等待200ms再询问下一个，给SDK喘息时间
-          if (i < roundSlots.length - 1) {
-            await delay(200);
-          }
+      console.log(`\n🔄 ====== 开始串行预加载（${allSlots.length}个位） ======`);
+      const roundStartTime = Date.now();
+      const ROUND_TIMEOUT = 30000; // 单轮总超时30秒
+      
+      for (let i = 0; i < allSlots.length; i++) {
+        // 检查单轮总超时
+        if (Date.now() - roundStartTime > ROUND_TIMEOUT) {
+          console.log(`⏱️ 预加载超时（30秒），终止`);
+          break;
         }
         
-        // 找到广告，退出轮次循环
-        if (foundAd) break;
+        const slotId = allSlots[i];
+        console.log(`🔄 串行 [${i + 1}/${allSlots.length}]: ${slotId}`);
         
-        // 未找到，轮间休息（最后一轮不需要）
-        if (round < TOTAL_ROUNDS) {
-          console.log(`第${round}轮全部失败，休息${ROUND_DELAY}ms后开始第${round + 1}轮...`);
-          await delay(ROUND_DELAY);
+        const isReady = await preloadSingleSlot(slotId);
+        
+        if (isReady) {
+          preloadedAd = {
+            slotId: slotId,
+            isReady: true,
+            loadedAt: Date.now()
+          };
+          console.log(`🎉 预加载成功: ${slotId}`);
+          resetBaiduCircuit(); // ← 百度有填充！重置熔断
+        }
+        
+        // 当前广告位返回失败后，等待200ms再询问下一个，给SDK喘息时间
+        if (i < allSlots.length - 1) {
+          await delay(200);
         }
       }
       
       isPreloading = false;
       preloadingPromise = null;
       const totalTime = ((Date.now() - totalStartTime) / 1000).toFixed(1);
-      console.log(`📋 预加载任务全部结束，${foundAd ? '成功' : '未找到广告'}，总耗时${totalTime}秒`);
+      console.log(`📋 预加载任务全部结束，${preloadedAd ? '成功' : '未找到广告'}，总耗时${totalTime}秒`);
     })();
     
     return preloadingPromise;
@@ -1231,10 +1212,8 @@ export function useAdManager(config: AdConfig) {
           }
         }
       } else {
-        console.log('❌ 百度第一轮预加载全失败，等待2秒后直接 CSJ 兜底...');
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        
-        incrBaiduFail(); // ← 百度第一轮全挂，计一次失败
+        console.log('❌ 百度一轮预加载全失败，直接 CSJ 兜底...');
+        incrBaiduFail(); // ← 百度一轮全挂，计一次失败
         
         try {
           console.log('🔄 尝试 CSJ 兜底...');
@@ -1253,7 +1232,7 @@ export function useAdManager(config: AdConfig) {
     });
   };
 
-  // ===== CSJ 兜底函数（百度两轮全挂后调用） =====
+  // ===== CSJ 兜底函数（百度一轮全挂后调用） =====
   // 优化：冷启动已并行触发过 triggerCsjPreload，GroMore waterfall 提前跑
   // 这里 loadRewardVideoAd 如果缓存已就绪，原生层会立即回调 onVideoDownloadSuccess → 秒 show
   const tryCsjFallback = (): Promise<{ ecpm: number; slotId: string }> => {

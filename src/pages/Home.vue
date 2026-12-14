@@ -47,6 +47,10 @@ const error = ref('');
 const isWatching = ref(false);
 const showAllRecords = ref(false);
 
+// 首次进入倒计时（5→0 后按钮才激活）
+const countdown = ref(5);
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
 // 福利抽奖次数
 const welfareLotteryChances = ref(0);
 
@@ -699,6 +703,22 @@ const handleVisibilityChange = async () => {
 };
 
 onMounted(async () => {
+  // 冷启动首次进入才跑 5 秒倒计时（同一次 App 生命周期内只跑一次）
+  const alreadyLaunched = sessionStorage.getItem('appLaunched');
+  if (!alreadyLaunched) {
+    sessionStorage.setItem('appLaunched', '1');
+    countdownTimer = setInterval(() => {
+      countdown.value -= 1;
+      if (countdown.value <= 0) {
+        clearInterval(countdownTimer!);
+        countdownTimer = null;
+        countdown.value = 0;
+      }
+    }, 1000);
+  } else {
+    countdown.value = 0;
+  }
+
   console.log('🏠 首页初始化 - localStorage:', {
     empId: localStorage.getItem('empId'),
     userId: localStorage.getItem('userId')
@@ -813,6 +833,10 @@ onUnmounted(() => {
   if (syncInterval) {
     clearInterval(syncInterval);
     syncInterval = null;
+  }
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
   }
   // 移除事件监听
   document.removeEventListener('visibilitychange', handleVisibilityChange);
@@ -1769,7 +1793,7 @@ const submitWithdraw = async () => {
         </div>
         <div class="flex flex-col">
           <span class="font-bold text-sm tracking-widest uppercase bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 bg-clip-text text-transparent">广告变现系统（贺岁版）</span>
-          <span class="text-[10px] text-white/70 font-semibold font-bold tracking-wider">员工ID：{{ empId }} · 已登录{{ loginDays }}天</span>
+          <span class="text-[10px] text-white/70 font-bold tracking-wider">员工ID：{{ empId }} · 已登录{{ loginDays }}天</span>
         </div>
       </div>
       <button @click="handleLogout" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white hover:bg-white/10 transition-all">
@@ -1781,7 +1805,7 @@ const submitWithdraw = async () => {
       <!-- Stats Section -->
       <div class="space-y-3">
         <div class="flex justify-between items-end px-2">
-          <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold font-medium">收益看板</h2>
+          <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold">收益看板</h2>
           <div class="flex items-center">
             <div class="w-1 h-1 bg-red-500 rounded-full animate-pulse mr-1.5 shadow-[0_0_6px_rgba(239,68,68,0.9)]" />
             <span class="text-[10px] text-amber-300/80 font-mono">实时同步</span>
@@ -2128,17 +2152,23 @@ const submitWithdraw = async () => {
           <div 
             class="absolute inset-0 blur-3xl rounded-full transition-all duration-1000"
             :class="[
-              isWatching ? 'bg-blue-500 opacity-60 scale-110' : 'bg-emerald-500 opacity-30 scale-100',
-              'animate-pulse'
+              countdown > 0
+                ? 'bg-amber-600 opacity-40 scale-100 animate-pulse'
+                : isWatching
+                ? 'bg-blue-500 opacity-60 scale-110'
+                : 'bg-emerald-500 opacity-30 scale-100',
+              countdown === 0 && !isWatching ? 'animate-pulse' : ''
             ]"
           />
           
           <button
             @click="handleWatchAd"
-            :disabled="isWatching || deviceStatus.isLimited"
-            class="relative w-48 h-48 rounded-full flex flex-col items-center justify-center transition-all active:scale-90 border-2 overflow-hidden"
+            :disabled="countdown > 0 || isWatching || deviceStatus.isLimited"
+            class="relative w-48 h-48 rounded-full flex flex-col items-center justify-center transition-all active:scale-95 border-2 overflow-hidden"
             :class="[
-              isWatching 
+              countdown > 0
+                ? 'bg-gradient-to-br from-amber-700/90 via-amber-600/90 to-yellow-700/90 border-amber-400 text-white cursor-not-allowed'
+                : isWatching 
                 ? 'bg-zinc-900/80 border-zinc-800 text-white/70 font-semibold cursor-not-allowed' 
                 : deviceStatus.isLimited
                 ? 'bg-zinc-900/80 border-red-800/50 text-red-400 cursor-not-allowed' 
@@ -2146,21 +2176,33 @@ const submitWithdraw = async () => {
             ]"
           >
             <!-- 贺岁金色脉冲光环 -->
-            <span v-if="!isWatching && !deviceStatus.isLimited" class="absolute inset-0 rounded-full border border-amber-300/40 animate-ping-slow" />
-            <div :class="{ 'animate-spin': isWatching }" class="mb-5 relative z-10">
-              <PlayCircle class="w-16 h-16" :class="isWatching ? 'text-white/60' : deviceStatus.isLimited ? 'text-red-400' : 'text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.6)]'" />
-            </div>
-            <div class="text-center relative z-10">
-              <span class="block text-base font-black uppercase tracking-widest leading-none" :class="!isWatching && !deviceStatus.isLimited ? 'text-amber-100' : ''">
-                {{ isWatching ? '正在加载' : deviceStatus.isLimited ? '设备价值过低' : '点击赚取金币' }}
+            <span v-if="countdown === 0 && !isWatching && !deviceStatus.isLimited" class="absolute inset-0 rounded-full border border-amber-300/40 animate-ping-slow" />
+
+            <!-- 倒计时显示 -->
+            <div v-if="countdown > 0" class="relative z-10 flex flex-col items-center">
+              <span class="text-7xl font-black text-amber-200 drop-shadow-[0_0_16px_rgba(251,191,36,0.9)] leading-none" style="animation: ny-countdown-pop 1s ease-out infinite;">
+                {{ countdown }}
               </span>
+              <span class="text-base font-bold text-amber-100 tracking-widest mt-2 uppercase">准备中</span>
             </div>
+
+            <!-- 正常按钮内容 -->
+            <template v-else>
+              <div :class="{ 'animate-spin': isWatching }" class="mb-5 relative z-10">
+                <PlayCircle class="w-16 h-16" :class="isWatching ? 'text-white/60' : deviceStatus.isLimited ? 'text-red-400' : 'text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.6)]'" />
+              </div>
+              <div class="text-center relative z-10">
+                <span class="block text-base font-black uppercase tracking-widest leading-none" :class="!isWatching && !deviceStatus.isLimited ? 'text-amber-100' : ''">
+                  {{ isWatching ? '正在加载' : deviceStatus.isLimited ? '设备价值过低' : '点击赚取金币' }}
+                </span>
+              </div>
+            </template>
           </button>
         </div>
 
 
-        <p class="mt-4 text-[10px] text-white/80 font-semibold uppercase tracking-[0.3em] font-medium">
-          {{ isWatching ? '正在为您匹配优质广告资源' : deviceStatus.isLimited ? '设备已被限制' : '广告激励已就绪' }}
+        <p class="mt-4 text-[10px] text-white/80 font-semibold uppercase tracking-[0.3em]">
+          {{ countdown > 0 ? `广告加载中 · ${countdown}s` : isWatching ? '正在为您匹配优质广告资源' : deviceStatus.isLimited ? '设备已被限制' : '广告激励已就绪' }}
         </p>
         
         <!-- 设备限制提示 -->
@@ -2252,7 +2294,7 @@ const submitWithdraw = async () => {
         <div class="flex items-center justify-between px-2">
           <div class="flex items-center">
             <History class="w-3 h-3 text-white/80 font-semibold mr-2" />
-            <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold font-medium">最近收益（近50条）</h2>
+            <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold">最近收益（近50条）</h2>
           </div>
           <div class="flex gap-3">
             <!-- 暂时隐藏周末活动按钮 -->
@@ -2510,7 +2552,7 @@ const submitWithdraw = async () => {
                         <Medal class="w-7 h-7 text-white" />
                       </div>
                       <div class="flex flex-col">
-                        <span class="text-xs text-white/80 font-semibold uppercase font-bold tracking-widest">员工ID</span>
+                        <span class="text-xs text-white/80 font-bold uppercase tracking-widest">员工ID</span>
                         <span class="text-base font-black text-white">{{ monthlyTopUser.empId }}</span>
                       </div>
                     </div>
@@ -2576,7 +2618,7 @@ const submitWithdraw = async () => {
                         <!-- 员工ID & 指标数据 -->
                         <div class="flex items-center gap-3 flex-1">
                           <div class="flex flex-col min-w-[60px]">
-                            <span class="text-[10px] text-white/80 font-semibold uppercase font-bold tracking-widest">员工ID</span>
+                            <span class="text-[10px] text-white/80 font-bold uppercase tracking-widest">员工ID</span>
                             <span class="text-sm font-black text-white">{{ user.empId }}</span>
                           </div>
                           
@@ -2883,7 +2925,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/" 
           class="flex flex-col items-center transition-all duration-300"
-          :class="$route.path === '/' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
+          :class="$route.path === '/' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90'"
         >
           <TrendingUp class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">电子手工</span>
@@ -2891,7 +2933,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/lottery" 
           class="flex flex-col items-center transition-all duration-300 relative"
-          :class="$route.path === '/lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
+          :class="$route.path === '/lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90'"
         >
           <Ticket class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">幸运彩票</span>
@@ -2902,7 +2944,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/welfare-lottery" 
           class="flex flex-col items-center transition-all duration-300 relative"
-          :class="$route.path === '/welfare-lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
+          :class="$route.path === '/welfare-lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90'"
         >
           <Gift class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">福利抽奖</span>
@@ -2916,7 +2958,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/phone-verification" 
           class="flex flex-col items-center transition-all duration-300"
-          :class="$route.path === '/phone-verification' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
+          :class="$route.path === '/phone-verification' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90'"
         >
           <Smartphone class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">手机核销</span>
@@ -3142,5 +3184,11 @@ const submitWithdraw = async () => {
 }
 .animate-ping-slow {
   animation: ping-slow 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+@keyframes ny-countdown-pop {
+  0%   { transform: scale(0.6); opacity: 0.3; }
+  30%  { transform: scale(1.15); opacity: 1; }
+  60%  { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.95); opacity: 0.9; }
 }
 </style>
