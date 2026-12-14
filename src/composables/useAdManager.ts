@@ -9,21 +9,26 @@ const CSJ_PRELOAD_MIN_INTERVAL = 30_000; // CSJ 预加载防抖：30s 内不重�
 let lastCsjPreloadTime = 0;
 
 /**
- * CSJ 后台预加载（带 30s 防抖）
- * 冷启动、CSJ 兜底成功后都可以调，GroMore waterfall 提前跑完缓存视频
+ * CSJ 后台预加载（30s 防抖）
+ * 走 GroMore 原生 preload API，不是 loadRewardVideoAd（正式请求）
+ * GroMore 内部自己管理 waterfall、缓存、过期
  */
 function triggerCsjPreload(from: string) {
   const now = Date.now();
   if (now - lastCsjPreloadTime < CSJ_PRELOAD_MIN_INTERVAL) {
-    console.log(`⏭️ CSJ 预加载防抖（${from}），距上次 ${Math.round((now - lastCsjPreloadTime)/1000)}s < 30s`);
+    console.log(`⏭️ CSJ 预缓存防抖（${from}），距上次 ${Math.round((now - lastCsjPreloadTime)/1000)}s < 30s`);
     return;
   }
   lastCsjPreloadTime = now;
   try {
-    console.log(`🚀 CSJ 后台预加载（${from}）: ${CSJ_SLOT_ID}`);
-    CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID });
+    console.log(`🚀 GroMore 原生预缓存（${from}）: ${CSJ_SLOT_ID}`);
+    // 调原生 preloadRewardVideoAd（GroMore 预缓存 API），不是正式的 loadRewardVideoAd
+    CsjAd.preloadRewardVideoAd({ adIds: CSJ_SLOT_ID }).catch((e: any) => {
+      // preload 失败不影响任何流程，只是辅助功能
+      console.warn(`GroMore 预缓存失败（${from}）:`, e?.message || e);
+    });
   } catch (e) {
-    console.warn(`CSJ 后台预加载失败（${from}）:`, e);
+    console.warn(`CSJ 原生 preload 调用异常（${from}）:`, e);
   }
 }
 

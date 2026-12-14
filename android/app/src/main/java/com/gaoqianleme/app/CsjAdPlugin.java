@@ -273,6 +273,130 @@ public class CsjAdPlugin extends Plugin {
         });
     }
     
+    /**
+     * GroMore 原生预缓存接口
+     * 文档参考：https://www.csjplatform.com/supportcenter/28655
+     * GroMore 内部会在合适时机自动跑 waterfall，把最快返回的 ADN 视频缓存好
+     */
+    @PluginMethod
+    public void preloadRewardVideoAd(PluginCall call) {
+        try {
+            String adIdsStr = call.getString("adIds");
+            sendDebugLog("PRELOAD", "GroMore 原生预缓存触发: adIds=" + adIdsStr);
+            
+            if (adIdsStr == null || adIdsStr.isEmpty()) {
+                call.resolve();
+                return;
+            }
+            
+            java.util.List<String> ritList = new java.util.ArrayList<>();
+            for (String id : adIdsStr.split(",")) {
+                ritList.add(id.trim());
+            }
+            
+            // 用反射调 GroMore preload API（兼容不同版本包名）
+            // MediationPreloadRequestInfo preloadInfo = new MediationPreloadRequestInfo(AdSlot.TYPE_REWARD_VIDEO, new AdSlot.Builder().build(), ritList);
+            // TTAdSdk.preload(Collections.singletonList(preloadInfo));
+            
+            AdSlot rewardAdSlot = new AdSlot.Builder().build();
+            
+            Object preloadInfo = null;
+            Class<?> preloadInfoClass = null;
+            
+            // 尝试多个可能的类路径
+            String[] classPaths = {
+                "com.bytedance.sdk.openadsdk.mediation.IMediationPreloadRequestInfo",
+                "com.bytedance.sdk.openadsdk.mediation.MediationPreloadRequestInfo",
+                "com.bytedance.sdk.openadsdk.mediation.load.IMediationPreloadRequestInfo",
+                "com.bytedance.sdk.openadsdk.mediation.load.MediationPreloadRequestInfo"
+            };
+            
+            for (String path : classPaths) {
+                try {
+                    preloadInfoClass = Class.forName(path);
+                    sendDebugLog("PRELOAD", "找到 preload 类: " + path);
+                    break;
+                } catch (ClassNotFoundException ignored) {}
+            }
+            
+            if (preloadInfoClass == null) {
+                sendDebugLog("PRELOAD", "❌ 未找到 GroMore preload 接口（SDK 版本不支持）");
+                call.resolve();
+                return;
+            }
+            
+            // 查找 IMediationPreloadRequestInfo 的实现类
+            Class<?> implClass = null;
+            Class<?>[] candidates = preloadInfoClass.getClasses();
+            for (Class<?> c : candidates) {
+                if (!c.isInterface()) {
+                    implClass = c;
+                    break;
+                }
+            }
+            if (implClass == null) {
+                // 尝试直接实例化接口（部分 SDK 用静态工厂）
+                implClass = preloadInfoClass;
+            }
+            
+            // 构造函数：MediationPreloadRequestInfo(int adType, AdSlot adSlot, List<String> ritIds)
+            Object instance = null;
+            for (java.lang.reflect.Constructor<?> c : implClass.getConstructors()) {
+                if (c.getParameterCount() == 3) {
+                    try {
+                        instance = c.newInstance(AdSlot.TYPE_REWARD_VIDEO, rewardAdSlot, ritList);
+                        break;
+                    } catch (Exception ignored) {}
+                }
+            }
+            
+            if (instance == null) {
+                // 兜底：尝试 MediationPreloadRequestInfo 的两个参数构造
+                for (java.lang.reflect.Constructor<?> c : implClass.getConstructors()) {
+                    if (c.getParameterCount() == 2) {
+                        try {
+                            instance = c.newInstance(rewardAdSlot, ritList);
+                            break;
+                        } catch (Exception ignored) {}
+                    }
+                }
+            }
+            
+            if (instance == null) {
+                sendDebugLog("PRELOAD", "❌ 无法构造 preloadInfo 实例");
+                call.resolve();
+                return;
+            }
+            
+            java.util.List<Object> requestList = new java.util.ArrayList<>();
+            requestList.add(instance);
+            
+            // TTAdSdk.preload(List<IMediationPreloadRequestInfo>)
+            try {
+                java.lang.reflect.Method preloadMethod = TTAdSdk.class.getMethod("preload", java.util.List.class);
+                preloadMethod.invoke(null, requestList);
+                sendDebugLog("PRELOAD", "✅ GroMore 原生预缓存已触发: " + ritList);
+            } catch (NoSuchMethodException e) {
+                // 有些 SDK 版本把 preload 放在其他类上
+                try {
+                    java.lang.reflect.Method preloadMethod = TTAdSdk.class.getMethod("mediationPreloadAds", java.util.List.class);
+                    preloadMethod.invoke(null, requestList);
+                    sendDebugLog("PRELOAD", "✅ GroMore mediationPreloadAds 已触发");
+                } catch (Exception e2) {
+                    sendDebugLog("PRELOAD", "❌ 未找到 TTAdSdk.preload 方法: " + e2.getMessage());
+                }
+            } catch (Exception e) {
+                sendDebugLog("PRELOAD", "❌ 调用 preload 异常: " + e.getMessage());
+            }
+            
+            call.resolve();
+            
+        } catch (Exception e) {
+            sendDebugLog("PRELOAD", "❌ preloadRewardVideoAd 整体异常: " + e.getMessage());
+            call.resolve(); // preload 是辅助功能，失败不应该 reject 前端
+        }
+    }
+
     private void extractShowInfo(TTRewardVideoAd ad) {
         try {
             Object mediationManager = ad.getClass().getMethod("getMediationManager").invoke(ad);
