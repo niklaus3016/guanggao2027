@@ -1371,6 +1371,7 @@ const handleWatchAd = async () => {
     
     // 调用后端发放金币接口，传递ecpm、广告位ID和设备ID
     const deviceId = getDeviceId();
+    // CSJ 兜底 ecpm=0 也要如实传给后端，由后端判定保底 5 金币（不要在前端跳过）
     const rewardResponse = await rewardGold(userId.value, empId.value, result.ecpm, result.slotId, deviceId, (result as any).platform);
     
     if (rewardResponse.success && rewardResponse.data) {

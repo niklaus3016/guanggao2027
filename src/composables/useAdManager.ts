@@ -1296,11 +1296,18 @@ export function useAdManager(config: AdConfig) {
           rewardArrived = true;
           cleanupListeners();
           preloadNext(); // 预热下一次
-          console.log('✅ CSJ 广告奖励到达，真实 eCPM:', result?.ecpm);
+
+          const ecpm = result?.ecpm || 0;
+          const rewardValid = result?.rewardVerify !== false; // 缺省算 true，只有显式 false 才判无效
+
+          console.log(`✅ CSJ 广告奖励到达，rewardVerify=${rewardValid}，真实 eCPM: ${ecpm}`);
+
+          // 兜底位可能返回 ecpm=0 或 rewardVerify=false，标记 noReward 让上层跳过发奖接口
           resolveFallback({
-            ecpm: result?.ecpm || 0,
+            ecpm,
             slotId: result?.slotId || CSJ_SLOT_ID,
-            platform: 'csj' as const
+            platform: 'csj' as const,
+            noReward: !rewardValid || ecpm <= 0,
           });
         });
 
