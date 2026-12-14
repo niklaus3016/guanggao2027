@@ -97,6 +97,25 @@ const novemberCampaign = ref<NovemberCampaignStatus>({
 // 活动规则弹窗
 const showCampaignRules = ref(false);
 
+// 新年贺岁飘落梅花样式（每个花瓣随机位置/大小/速度/延迟）
+function getPetalStyle(i: number) {
+  const left = (i * 7 + 3) % 100;
+  const size = 10 + (i * 3) % 14;        // 10~22px
+  const dur = 10 + (i * 1.7) % 12;       // 10~21s
+  const delay = (i * 1.3) % 10;          // 0~10s
+  const drift = (i % 2 === 0 ? -1 : 1) * (40 + (i * 5) % 60);
+  const opacity = 0.5 + (i % 5) * 0.08;
+  return {
+    left: `${left}%`,
+    top: `-30px`,
+    fontSize: `${size}px`,
+    animationDuration: `${dur}s`,
+    animationDelay: `${delay}s`,
+    '--drift': `${drift}px`,
+    opacity: opacity.toFixed(2),
+  };
+}
+
 // 加载11月拉新活动状态
 const loadNovemberCampaign = async () => {
   const params = empId.value
@@ -1196,7 +1215,7 @@ const deviceRating = computed(() => {
 
 // 获取设备评级对应的颜色
 const deviceRatingColor = computed(() => {
-  if (deviceRating.value === '-') return 'text-zinc-400';
+  if (deviceRating.value === '-') return 'text-white/70 font-semibold';
   switch (deviceRating.value) {
     case '优秀':
       return 'text-emerald-400';
@@ -1205,20 +1224,20 @@ const deviceRatingColor = computed(() => {
     case '较低':
       return 'text-red-400';
     default:
-      return 'text-zinc-400';
+      return 'text-white/70 font-semibold';
   }
 });
 
 // 获取单条平均金币的颜色
 const averageGoldColor = computed(() => {
   const avg = averageGoldPerAd.value;
-  if (avg === '-') return 'text-zinc-400';
+  if (avg === '-') return 'text-white/70 font-semibold';
   if (typeof avg === 'number') {
     if (avg > 80) return 'text-emerald-400';
     if (avg >= 40) return 'text-amber-400';
     return 'text-red-400';
   }
-  return 'text-zinc-400';
+  return 'text-white/70 font-semibold';
 });
 
 // 加载金币记录（仅当前设备，用于最近收益列表）
@@ -1679,7 +1698,7 @@ const getStatusStyle = (status: number) => {
     case 2:
       return { text: '已拒绝', class: 'text-red-400 bg-red-500/10 border-red-500/20', amountClass: 'text-red-400' };
     default:
-      return { text: '未知状态', class: 'text-zinc-400 bg-zinc-500/10 border-zinc-500/20', amountClass: 'text-zinc-400' };
+      return { text: '未知状态', class: 'text-white/70 font-semibold bg-zinc-500/10 border-zinc-500/20', amountClass: 'text-white/70 font-semibold' };
   }
 };
 
@@ -1726,25 +1745,34 @@ const submitWithdraw = async () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#020205] text-white pb-12 relative overflow-hidden">
-    <!-- 背景装饰光晕 -->
-    <div class="absolute top-[-10%] right-[-10%] w-[60%] h-[60%] bg-purple-600/10 blur-[120px] rounded-full pointer-events-none" />
-    <div class="absolute top-[20%] left-[-10%] w-[50%] h-[50%] bg-blue-600/10 blur-[120px] rounded-full pointer-events-none" />
-    <div class="absolute bottom-[-10%] left-[20%] w-[40%] h-[40%] bg-emerald-500/10 blur-[120px] rounded-full pointer-events-none" />
-    <div class="absolute top-[30%] right-[20%] w-[40%] h-[40%] bg-emerald-500/10 blur-[120px] rounded-full pointer-events-none" />
+  <div class="min-h-screen text-white pb-12 relative overflow-hidden" style="background-image: url('/chunjie.jpeg'); background-size: cover; background-position: center 25%;">
+    <!-- 轻量遮罩（只压暗图片让文字可读，不挡图案） -->
+    <div class="fixed inset-0 bg-black/35 pointer-events-none z-0" />
+    <!-- 顶部红金光晕（覆盖在图片上） -->
+    <div class="absolute top-[-80px] left-1/2 -translate-x-1/2 w-[130%] h-[300px] bg-[radial-gradient(ellipse_at_top,rgba(239,68,68,0.35)_0%,rgba(245,158,11,0.18)_40%,transparent_75%)] blur-[60px] pointer-events-none z-[1]" />
+    <div class="absolute bottom-0 left-0 right-0 h-[200px] bg-[radial-gradient(ellipse_at_bottom,rgba(220,38,38,0.18)_0%,transparent_70%)] pointer-events-none z-[1]" />
+    <!-- 红金闪光点 -->
+    <div class="absolute top-[30%] left-[5%] w-[2px] h-[2px] bg-amber-300/70 rounded-full shadow-[0_0_8px_rgba(251,191,36,0.8)] pointer-events-none z-[1]" />
+    <div class="absolute top-[55%] right-[8%] w-[3px] h-[3px] bg-red-400/80 rounded-full shadow-[0_0_10px_rgba(248,113,113,0.9)] pointer-events-none z-[1]" />
+    <div class="absolute top-[75%] left-[45%] w-[2px] h-[2px] bg-amber-200/60 rounded-full shadow-[0_0_6px_rgba(253,230,138,0.7)] pointer-events-none z-[1]" />
+
+    <!-- 新年贺岁飘落层（梅花 + 金色点缀） -->
+    <div class="pointer-events-none fixed inset-0 z-10 overflow-hidden">
+      <span v-for="i in 16" :key="'petal-'+i" class="ny-petal" :style="getPetalStyle(i)">{{ ['🌸', '❄️', '✨', '🎊'][i % 4] }}</span>
+    </div>
 
     <!-- Header -->
     <header class="bg-black/40 backdrop-blur-xl border-b border-white/5 pt-8 pb-5 px-6 flex justify-between items-center sticky top-0 z-20">
       <div class="flex items-center">
-        <div class="w-8 h-8 bg-gradient-to-br from-emerald-400 to-blue-500 rounded-xl flex items-center justify-center shadow-lg shadow-emerald-500/20 mr-3">
-          <TrendingUp class="text-white w-5 h-5" />
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-red-500 via-red-600 to-red-800 border-[1.5px] border-amber-400/80 shadow-[0_0_20px_rgba(251,191,36,0.55)] flex items-center justify-center mr-3">
+          <span class="text-amber-200 font-black text-lg leading-none" style="text-shadow: 0 2px 4px rgba(0,0,0,0.6), 0 0 8px rgba(251,191,36,0.7)">福</span>
         </div>
         <div class="flex flex-col">
-          <span class="font-bold text-sm tracking-widest uppercase bg-gradient-to-r from-emerald-400 to-blue-400 bg-clip-text text-transparent">广告变现系统</span>
-          <span class="text-[10px] text-zinc-400 font-bold tracking-wider">员工ID：{{ empId }} · 已登录{{ loginDays }}天</span>
+          <span class="font-bold text-sm tracking-widest uppercase bg-gradient-to-r from-amber-300 via-yellow-200 to-amber-400 bg-clip-text text-transparent">广告变现系统（贺岁版）</span>
+          <span class="text-[10px] text-white/70 font-semibold font-bold tracking-wider">员工ID：{{ empId }} · 已登录{{ loginDays }}天</span>
         </div>
       </div>
-      <button @click="handleLogout" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-zinc-500 hover:text-white hover:bg-white/10 transition-all">
+      <button @click="handleLogout" class="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white hover:bg-white/10 transition-all">
         <LogOut class="w-4 h-4" />
       </button>
     </header>
@@ -1753,10 +1781,10 @@ const submitWithdraw = async () => {
       <!-- Stats Section -->
       <div class="space-y-3">
         <div class="flex justify-between items-end px-2">
-          <h2 class="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-medium">收益看板</h2>
+          <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold font-medium">收益看板</h2>
           <div class="flex items-center">
-            <div class="w-1 h-1 bg-emerald-500 rounded-full animate-pulse mr-1.5" />
-            <span class="text-[10px] text-emerald-500 font-mono">实时同步</span>
+            <div class="w-1 h-1 bg-red-500 rounded-full animate-pulse mr-1.5 shadow-[0_0_6px_rgba(239,68,68,0.9)]" />
+            <span class="text-[10px] text-amber-300/80 font-mono">实时同步</span>
           </div>
         </div>
         <!-- 错误信息显示 -->
@@ -1790,7 +1818,7 @@ const submitWithdraw = async () => {
               <div class="absolute top-0 right-0 w-16 h-16 bg-blue-500/10 blur-2xl rounded-full -mr-8 -mt-8" />
               <div class="p-4">
                 <div class="relative">
-                  <p class="text-zinc-500 text-[9px] uppercase tracking-wider mb-1">上月累计金币</p>
+                  <p class="text-white/80 font-semibold text-[9px] uppercase tracking-wider mb-1">上月累计金币</p>
                   <p class="text-lg font-light tracking-tight text-blue-400 mb-2">{{ Math.floor(lastMonthGold).toLocaleString() }}</p>
                   <div class="flex gap-2">
                     <button 
@@ -1799,7 +1827,7 @@ const submitWithdraw = async () => {
                       class="px-2 py-0.5 rounded-md text-[7px] font-bold uppercase tracking-wider transition-all border flex items-center justify-center gap-1 flex-1"
                       :class="withdrawEnabled 
                         ? 'bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 border-blue-500/30 cursor-pointer' 
-                        : 'bg-zinc-500/10 text-zinc-600 border-zinc-500/20 cursor-not-allowed'"
+                        : 'bg-zinc-500/10 text-white/70 font-semibold border-zinc-500/20 cursor-not-allowed'"
                     >
                       <Wallet class="w-2 h-2" />
                       提现
@@ -1818,9 +1846,9 @@ const submitWithdraw = async () => {
             <div class="group relative bg-gradient-to-br from-emerald-500 to-teal-700 rounded-[1.25rem] shadow-xl shadow-emerald-500/10 overflow-hidden transition-all hover:scale-[1.02]">
               <div class="absolute top-0 right-0 w-16 h-16 bg-white/10 blur-2xl rounded-full -mr-8 -mt-8" />
               <div class="p-4">
-                <p class="text-emerald-100/60 text-[9px] uppercase tracking-wider mb-1">本月累计金币</p>
+                <p class="text-white/85 font-semibold text-[9px] uppercase tracking-wider mb-1">本月累计金币</p>
                 <p class="text-lg font-bold text-white tracking-tight">{{ Math.floor(currentMonthGold).toLocaleString() }}</p>
-                <p class="text-emerald-200/80 text-[8px] mt-2">预估收益≈{{ (currentMonthGold / 1000).toFixed(2) }}元</p>
+                <p class="text-white/75 font-semibold text-[8px] mt-2">预估收益≈{{ (currentMonthGold / 1000).toFixed(2) }}元</p>
               </div>
             </div>
             <div class="group relative glass-card rounded-[1.25rem] overflow-hidden transition-all hover:bg-white/5">
@@ -1828,11 +1856,11 @@ const submitWithdraw = async () => {
               <div class="p-4">
                 <div 
                   class="absolute top-4 right-4 px-2 py-0.5 rounded-full text-[8px] font-bold tracking-widest border"
-                  :class="weeklyTarget > 0 ? (weeklyCompleted >= weeklyTarget ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20') : 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20'"
+                  :class="weeklyTarget > 0 ? (weeklyCompleted >= weeklyTarget ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-red-500/10 text-red-400 border-red-500/20') : 'bg-zinc-500/10 text-white/70 font-semibold border-zinc-500/20'"
                 >
                   {{ weeklyTarget > 0 ? (weeklyCompleted >= weeklyTarget ? '已完成' : '未完成') : '未设置' }}
                 </div>
-                <p class="text-zinc-500 text-[9px] uppercase tracking-wider mb-1">本周目标任务</p>
+                <p class="text-white/80 font-semibold text-[9px] uppercase tracking-wider mb-1">本周目标任务</p>
                 <p class="text-lg font-light tracking-tight text-purple-400">{{ weeklyTarget > 0 ? `${weeklyTarget.toLocaleString()} 条` : '未设置' }}</p>
               </div>
             </div>
@@ -1840,8 +1868,8 @@ const submitWithdraw = async () => {
               <div class="absolute top-0 right-0 w-16 h-16 bg-amber-500/10 blur-2xl rounded-full -mr-8 -mt-8" />
               <div class="p-4">
                 <div class="flex items-center gap-2 mb-1">
-                  <p class="text-zinc-500 text-[9px] uppercase tracking-wider">今日金币收益</p>
-                  <span class="text-[10px] text-zinc-400 bg-zinc-500/10 px-1.5 py-0.5 rounded whitespace-nowrap flex-shrink-0">{{ yesterdayRecordCount }}条</span>
+                  <p class="text-white/80 font-semibold text-[9px] uppercase tracking-wider">今日金币收益</p>
+                  <span class="text-[10px] text-white/70 font-semibold bg-zinc-500/10 px-1.5 py-0.5 rounded whitespace-nowrap flex-shrink-0">{{ yesterdayRecordCount }}条</span>
                 </div>
                 <div class="flex items-center gap-2">
                   <p class="text-lg font-bold text-amber-400 tracking-tight whitespace-nowrap">{{ Math.floor(todayCoins).toLocaleString() }}</p>
@@ -1860,7 +1888,7 @@ const submitWithdraw = async () => {
           <!-- 进度条 - 占3/4 -->
           <div class="w-3/4 space-y-2 mr-3">
             <div class="flex justify-between items-center text-[9px]">
-              <span class="text-zinc-500 uppercase tracking-wider">本周目标进度</span>
+              <span class="text-white/80 font-semibold uppercase tracking-wider">本周目标进度</span>
               <span class="text-purple-400 font-bold">{{ weeklyTarget > 0 ? `${Math.min(100, weeklyProgress)}%` : '未设置' }}</span>
             </div>
             <div class="h-2 bg-zinc-800/50 rounded-full overflow-hidden border border-white/5">
@@ -1869,7 +1897,7 @@ const submitWithdraw = async () => {
               :style="{ width: weeklyTarget > 0 ? `${Math.min(100, weeklyProgress)}%` : '0%' }"
             />
             </div>
-            <div class="flex justify-between text-[8px] text-zinc-600">
+            <div class="flex justify-between text-[8px] text-white/70 font-semibold">
               <span>{{ weeklyCompleted.toLocaleString() }} 条{{ weeklyTarget > 0 && !hasClaimedBonus ? (weeklyCompleted >= weeklyTarget ? '（已达标可领取）' : `（还差 ${Math.floor(weeklyTarget - weeklyCompleted).toLocaleString()} 条）`) : '' }}</span>
               <span>目标 {{ weeklyTarget.toLocaleString() }} 条</span>
             </div>
@@ -1923,7 +1951,7 @@ const submitWithdraw = async () => {
       <!-- Ad Trigger - 大圆形按钮 -->
       <div class="flex flex-col items-center justify-center py-2 relative">
         <!-- 11月拉新裂变活动 - 竖排阶段进度条（替换原福袋） -->
-        <div class="absolute -left-1 -top-2 z-10 flex flex-col items-center w-[52px]">
+        <div v-show="false" class="absolute -left-1 -top-2 z-10 flex flex-col items-center w-[52px]">
           <!-- 活动标题 + 当前邀请人数 -->
           <div class="flex flex-col items-center mb-1.5">
             <span class="text-[8px] font-bold text-amber-300/90 tracking-wide">拉新活动</span>
@@ -1942,7 +1970,7 @@ const submitWithdraw = async () => {
                   class="relative w-[22px] h-[22px] rounded-full flex items-center justify-center text-[9px] font-black border-2 transition-all duration-300"
                   :class="novemberCampaign.stages[i].achieved
                     ? 'bg-gradient-to-br from-amber-400 to-orange-500 border-amber-300 text-white shadow-[0_0_10px_rgba(251,191,36,0.7)]'
-                    : 'bg-zinc-800 border-zinc-600 text-zinc-500'"
+                    : 'bg-zinc-800 border-zinc-600 text-white/80 font-semibold'"
                 >
                   {{ s.inviteRequired }}
                   <!-- 达成对勾角标 -->
@@ -1958,7 +1986,7 @@ const submitWithdraw = async () => {
                   class="text-[10px] font-black mt-1 whitespace-nowrap transition-all duration-300"
                   :class="novemberCampaign.stages[i].achieved
                     ? 'text-amber-300 drop-shadow-[0_0_4px_rgba(251,191,36,0.8)]'
-                    : 'text-zinc-500'"
+                    : 'text-white/80 font-semibold'"
                 >
                   ¥{{ s.reward }}
                 </div>
@@ -1998,7 +2026,7 @@ const submitWithdraw = async () => {
               <!-- 关闭按钮 -->
               <button
                 @click="showCampaignRules = false"
-                class="absolute top-3 right-3 w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 text-zinc-400 hover:text-white hover:bg-zinc-700 flex items-center justify-center text-sm transition-colors"
+                class="absolute top-3 right-3 w-7 h-7 rounded-full bg-zinc-800 border border-zinc-700 text-white/70 font-semibold hover:text-white hover:bg-zinc-700 flex items-center justify-center text-sm transition-colors"
               >
                 ✕
               </button>
@@ -2021,7 +2049,7 @@ const submitWithdraw = async () => {
                   <div class="shrink-0 w-7 h-7 rounded-full bg-gradient-to-br from-amber-400 to-orange-500 flex items-center justify-center text-[10px] font-black text-white">
                     {{ s.stage }}
                   </div>
-                  <div class="text-[11px] leading-relaxed text-zinc-200">
+                  <div class="text-[11px] leading-relaxed text-white font-semibold">
                     个人金币收入达
                     <span class="font-bold text-amber-300">{{ s.goldRequired }}元</span>
                     ，有效新用户裂变达
@@ -2033,7 +2061,7 @@ const submitWithdraw = async () => {
               </div>
 
               <!-- 备注说明 -->
-              <div class="space-y-2.5 text-[11px] leading-relaxed text-zinc-300">
+              <div class="space-y-2.5 text-[11px] leading-relaxed text-white/90 font-semibold">
                 <p>
                   <span class="text-amber-400 font-bold">*</span>
                   有效新用户特指11月1日～11月30日新注册，且7日内金币收入达200元。
@@ -2049,19 +2077,19 @@ const submitWithdraw = async () => {
               <!-- 举例 -->
               <div class="mt-3 rounded-lg bg-amber-500/10 border border-amber-500/30 p-3">
                 <p class="text-[11px] font-bold text-amber-300 mb-1.5">举例：</p>
-                <p class="text-[10.5px] leading-relaxed text-zinc-300">
+                <p class="text-[10.5px] leading-relaxed text-white/90 font-semibold">
                   如达到第三阶段，假设每个新用户月收入为1000元，团队总业绩合计为20000元
                 </p>
                 <p class="text-[10.5px] leading-relaxed text-amber-200 mt-1.5 font-medium">
                   则团队长月收入 = 3000元（个人）+ 4000元（拉新奖励）+ 10000×5%（团队提成）+ 10000×8%（团队提成）= <span class="text-amber-400 font-black">8300元</span>
                 </p>
-                <p class="text-[10.5px] leading-relaxed text-zinc-400 mt-1.5">
+                <p class="text-[10.5px] leading-relaxed text-white/70 font-semibold mt-1.5">
                   且随着团队长业绩积累（永久累积不清0），等级提升，提成越来越高！
                 </p>
               </div>
 
               <!-- 底部说明 -->
-              <p class="mt-3 text-[10.5px] text-zinc-400 leading-relaxed">
+              <p class="mt-3 text-[10.5px] text-white/70 font-semibold leading-relaxed">
                 奖金随次月工资一并发放，如发现作弊情况，扣除所有奖金，不予发放！
               </p>
             </div>
@@ -2075,7 +2103,7 @@ const submitWithdraw = async () => {
           <div class="flex flex-col items-center mb-3">
             <div class="flex items-center mb-2">
               <Trophy class="w-5 h-5 text-yellow-500 mr-3" />
-              <h3 class="text-[10px] uppercase tracking-wider text-zinc-400 font-medium">今日奖金池</h3>
+              <h3 class="text-[10px] uppercase tracking-wider text-white/70 font-semibold font-medium">今日奖金池</h3>
             </div>
             <p class="text-3xl font-bold text-white text-center animate-pulse">
               <span class="animate-bounce">₸</span>
@@ -2083,7 +2111,7 @@ const submitWithdraw = async () => {
               <span class="animate-bounce ml-1">金币</span>
             </p>
           </div>
-          <div class="flex items-center justify-between text-[8px] text-zinc-500">
+          <div class="flex items-center justify-between text-[8px] text-white/80 font-semibold">
             <span>每晚10点开奖</span>
             <button 
               @click="navigateToLotteryDetail" 
@@ -2108,20 +2136,22 @@ const submitWithdraw = async () => {
           <button
             @click="handleWatchAd"
             :disabled="isWatching || deviceStatus.isLimited"
-            class="relative w-48 h-48 rounded-full flex flex-col items-center justify-center transition-all active:scale-90 border-2"
+            class="relative w-48 h-48 rounded-full flex flex-col items-center justify-center transition-all active:scale-90 border-2 overflow-hidden"
             :class="[
               isWatching 
-                ? 'bg-zinc-900/80 border-zinc-800 text-zinc-600 cursor-not-allowed' 
+                ? 'bg-zinc-900/80 border-zinc-800 text-white/70 font-semibold cursor-not-allowed' 
                 : deviceStatus.isLimited
                 ? 'bg-zinc-900/80 border-red-800/50 text-red-400 cursor-not-allowed' 
-                : 'bg-black border-white/10 text-white shadow-[0_20px_50px_rgba(0,0,0,0.5)] hover:border-emerald-500/50'
+                : 'bg-gradient-to-br from-red-500 via-red-600 to-red-800 border-amber-400/70 text-white shadow-[0_15px_40px_rgba(220,38,38,0.45),0_0_30px_rgba(251,191,36,0.25)] hover:border-amber-300'
             ]"
           >
-            <div :class="{ 'animate-spin': isWatching }" class="mb-5">
-              <PlayCircle class="w-16 h-16" :class="isWatching ? 'text-zinc-700' : deviceStatus.isLimited ? 'text-red-400' : 'text-emerald-400'" />
+            <!-- 贺岁金色脉冲光环 -->
+            <span v-if="!isWatching && !deviceStatus.isLimited" class="absolute inset-0 rounded-full border border-amber-300/40 animate-ping-slow" />
+            <div :class="{ 'animate-spin': isWatching }" class="mb-5 relative z-10">
+              <PlayCircle class="w-16 h-16" :class="isWatching ? 'text-white/60' : deviceStatus.isLimited ? 'text-red-400' : 'text-amber-200 drop-shadow-[0_0_10px_rgba(251,191,36,0.6)]'" />
             </div>
-            <div class="text-center">
-              <span class="block text-base font-black uppercase tracking-widest leading-none">
+            <div class="text-center relative z-10">
+              <span class="block text-base font-black uppercase tracking-widest leading-none" :class="!isWatching && !deviceStatus.isLimited ? 'text-amber-100' : ''">
                 {{ isWatching ? '正在加载' : deviceStatus.isLimited ? '设备价值过低' : '点击赚取金币' }}
               </span>
             </div>
@@ -2129,7 +2159,7 @@ const submitWithdraw = async () => {
         </div>
 
 
-        <p class="mt-4 text-[10px] text-zinc-500 uppercase tracking-[0.3em] font-medium">
+        <p class="mt-4 text-[10px] text-white/80 font-semibold uppercase tracking-[0.3em] font-medium">
           {{ isWatching ? '正在为您匹配优质广告资源' : deviceStatus.isLimited ? '设备已被限制' : '广告激励已就绪' }}
         </p>
         
@@ -2144,12 +2174,12 @@ const submitWithdraw = async () => {
         <div class="mt-4 px-4 py-3 bg-zinc-900/50 rounded-xl border border-zinc-800">
           <div class="flex items-center justify-between">
             <div class="flex items-center">
-              <span class="text-[10px] text-zinc-400 uppercase tracking-wider mr-2">单条平均金币：</span>
+              <span class="text-[10px] text-white/70 font-semibold uppercase tracking-wider mr-2">单条平均金币：</span>
               <span :class="['text-[11px] font-bold', averageGoldColor]">{{ typeof averageGoldPerAd === 'number' ? averageGoldPerAd.toFixed(1) : averageGoldPerAd }}</span>
             </div>
             <div class="h-4 w-px bg-zinc-700 mx-4"></div>
             <div class="flex items-center">
-              <span class="text-[10px] text-zinc-400 uppercase tracking-wider mr-2">评级：</span>
+              <span class="text-[10px] text-white/70 font-semibold uppercase tracking-wider mr-2">评级：</span>
               <span :class="['text-[11px] font-bold', deviceRatingColor]">{{ deviceRating }}</span>
             </div>
           </div>
@@ -2221,8 +2251,8 @@ const submitWithdraw = async () => {
       <div class="space-y-3">
         <div class="flex items-center justify-between px-2">
           <div class="flex items-center">
-            <History class="w-3 h-3 text-zinc-500 mr-2" />
-            <h2 class="text-[10px] uppercase tracking-[0.2em] text-zinc-500 font-medium">最近收益（近50条）</h2>
+            <History class="w-3 h-3 text-white/80 font-semibold mr-2" />
+            <h2 class="text-[10px] uppercase tracking-[0.2em] text-white/80 font-semibold font-medium">最近收益（近50条）</h2>
           </div>
           <div class="flex gap-3">
             <!-- 暂时隐藏周末活动按钮 -->
@@ -2255,16 +2285,16 @@ const submitWithdraw = async () => {
             <!-- 加载状态 -->
             <div v-if="isLoadingRecords" class="py-16 text-center">
               <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4 animate-spin">
-                <History class="w-5 h-5 text-zinc-700" />
+                <History class="w-5 h-5 text-white/60" />
               </div>
-              <p class="text-[10px] text-zinc-600 uppercase tracking-widest">加载中...</p>
+              <p class="text-[10px] text-white/70 font-semibold uppercase tracking-widest">加载中...</p>
             </div>
             <!-- 空状态 -->
             <div v-else-if="records.length === 0 && redPacketRecords.length === 0" class="py-16 text-center">
               <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4">
-                <History class="w-5 h-5 text-zinc-700" />
+                <History class="w-5 h-5 text-white/60" />
               </div>
-              <p class="text-[10px] text-zinc-600 uppercase tracking-widest">暂无活动记录</p>
+              <p class="text-[10px] text-white/70 font-semibold uppercase tracking-widest">暂无活动记录</p>
             </div>
             <!-- 记录列表 -->
             <div 
@@ -2273,8 +2303,8 @@ const submitWithdraw = async () => {
               class="px-8 py-5 flex justify-between items-center hover:bg-white/2 transition-colors group"
             >
               <div class="flex flex-col">
-                <span class="text-[11px] text-zinc-400 font-mono tracking-tighter">{{ record.time }}</span>
-                <span class="text-[9px] text-zinc-600 uppercase tracking-widest mt-0.5">{{ record.type === 'red-packet' ? '幸运红包' : '广告激励成功' }}</span>
+                <span class="text-[11px] text-white/70 font-semibold font-mono tracking-tighter">{{ record.time }}</span>
+                <span class="text-[9px] text-white/70 font-semibold uppercase tracking-widest mt-0.5">{{ record.type === 'red-packet' ? '幸运红包' : '广告激励成功' }}</span>
               </div>
               <div class="flex items-center">
                 <span class="text-sm font-bold font-mono group-hover:scale-110 transition-transform mr-2" :class="record.type === 'red-packet' ? 'text-red-400' : 'text-amber-400'">+{{ Math.floor(record.amount) }}</span>
@@ -2294,13 +2324,13 @@ const submitWithdraw = async () => {
           <div class="px-8 py-6 border-b border-white/5 flex justify-between items-center bg-[#020205] z-10">
             <div class="flex items-center">
               <div class="w-8 h-8 bg-white/5 rounded-full flex items-center justify-center mr-3">
-                <History class="w-4 h-4 text-zinc-400" />
+                <History class="w-4 h-4 text-white/70 font-semibold" />
               </div>
               <h3 class="text-sm font-bold uppercase tracking-widest">所有收益记录</h3>
             </div>
             <button 
               @click="showAllRecords = false"
-              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-zinc-500 hover:text-white"
+              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white"
             >
               <LogOut class="w-4 h-4 rotate-90" />
             </button>
@@ -2311,13 +2341,13 @@ const submitWithdraw = async () => {
               <!-- 加载状态 -->
               <div v-if="isLoadingRecords" class="py-20 text-center">
                 <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4 animate-spin">
-                  <History class="w-5 h-5 text-zinc-700" />
+                  <History class="w-5 h-5 text-white/60" />
                 </div>
-                <p class="text-xs text-zinc-600 uppercase tracking-widest">加载中...</p>
+                <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">加载中...</p>
               </div>
               <!-- 空状态 -->
               <div v-else-if="records.length === 0" class="py-20 text-center">
-                <p class="text-xs text-zinc-600 uppercase tracking-widest">暂无记录</p>
+                <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">暂无记录</p>
               </div>
               <!-- 记录列表 -->
               <div 
@@ -2327,8 +2357,8 @@ const submitWithdraw = async () => {
                 class="px-6 py-4 rounded-2xl glass-card flex justify-between items-center min-h-[60px]"
               >
                 <div class="flex flex-col">
-                  <span class="text-[11px] text-zinc-400 font-mono tracking-tighter">{{ record.time }}</span>
-                  <span class="text-[9px] text-zinc-600 uppercase tracking-widest mt-0.5">激励视频收益</span>
+                  <span class="text-[11px] text-white/70 font-semibold font-mono tracking-tighter">{{ record.time }}</span>
+                  <span class="text-[9px] text-white/70 font-semibold uppercase tracking-widest mt-0.5">激励视频收益</span>
                 </div>
                 <div class="flex items-center">
                   <span class="text-sm font-bold text-amber-400 font-mono mr-2">+{{ Math.floor(record.amount) }}</span>
@@ -2337,13 +2367,13 @@ const submitWithdraw = async () => {
               </div>
               <!-- 如果记录达到200条，显示提示 -->
               <div v-if="records.length >= 200" class="text-center py-4">
-                <p class="text-[10px] text-zinc-600">显示最近200条记录</p>
+                <p class="text-[10px] text-white/70 font-semibold">显示最近200条记录</p>
               </div>
             </div>
           </div>
           
           <div class="p-8 border-t border-white/5 text-center">
-            <p class="text-[10px] text-zinc-600 uppercase tracking-[0.2em]">共计 {{ records.length }} 条记录</p>
+            <p class="text-[10px] text-white/70 font-semibold uppercase tracking-[0.2em]">共计 {{ records.length }} 条记录</p>
           </div>
         </div>
       </div>
@@ -2363,7 +2393,7 @@ const submitWithdraw = async () => {
             </div>
             <button 
               @click="showRedPacketRecords = false"
-              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-zinc-500 hover:text-white"
+              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white"
             >
               <LogOut class="w-4 h-4 rotate-90" />
             </button>
@@ -2374,13 +2404,13 @@ const submitWithdraw = async () => {
               <!-- 加载状态 -->
               <div v-if="isLoadingRedPacketRecords" class="py-20 text-center">
                 <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4 animate-spin">
-                  <Gift class="w-5 h-5 text-zinc-700" />
+                  <Gift class="w-5 h-5 text-white/60" />
                 </div>
-                <p class="text-xs text-zinc-600 uppercase tracking-widest">加载中...</p>
+                <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">加载中...</p>
               </div>
               <!-- 空状态 -->
               <div v-else-if="redPacketRecords.length === 0" class="py-20 text-center">
-                <p class="text-xs text-zinc-600 uppercase tracking-widest">暂无红包记录</p>
+                <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">暂无红包记录</p>
               </div>
               <!-- 红包记录列表 -->
               <div 
@@ -2390,8 +2420,8 @@ const submitWithdraw = async () => {
                 class="px-6 py-4 rounded-2xl glass-card flex justify-between items-center min-h-[60px]"
               >
                 <div class="flex flex-col">
-                  <span class="text-[11px] text-zinc-400 font-mono tracking-tighter">{{ record.time }}</span>
-                  <span class="text-[9px] text-zinc-600 uppercase tracking-widest mt-0.5">幸运红包</span>
+                  <span class="text-[11px] text-white/70 font-semibold font-mono tracking-tighter">{{ record.time }}</span>
+                  <span class="text-[9px] text-white/70 font-semibold uppercase tracking-widest mt-0.5">幸运红包</span>
                 </div>
                 <div class="flex items-center">
                   <span class="text-sm font-bold text-red-400 font-mono mr-2">+{{ Math.floor(record.amount) }}</span>
@@ -2402,7 +2432,7 @@ const submitWithdraw = async () => {
           </div>
           
           <div class="p-8 border-t border-white/5 text-center">
-            <p class="text-[10px] text-zinc-600 uppercase tracking-[0.2em]">共计 {{ redPacketRecords.length }} 条红包记录</p>
+            <p class="text-[10px] text-white/70 font-semibold uppercase tracking-[0.2em]">共计 {{ redPacketRecords.length }} 条红包记录</p>
           </div>
         </div>
       </div>
@@ -2426,11 +2456,11 @@ const submitWithdraw = async () => {
               </div>
               <button 
                 @click="showLeaderboard = false" 
-                class="flex items-center gap-2 px-3 py-2 rounded-full bg-white/5 text-zinc-500 hover:text-white"
+                class="flex items-center gap-2 px-3 py-2 rounded-full bg-white/5 text-white/80 font-semibold hover:text-white"
                 title="关闭"
               >
                 <LogOut class="w-4 h-4 rotate-90" />
-                <span class="text-[9px] text-zinc-500 whitespace-nowrap">关闭</span>
+                <span class="text-[9px] text-white/80 font-semibold whitespace-nowrap">关闭</span>
               </button>
             </div>
             <!-- 今日/昨日切换按钮 -->
@@ -2438,14 +2468,14 @@ const submitWithdraw = async () => {
               <button 
                 @click="rankingTab = 'today'" 
                 class="flex-1 py-2 px-4 rounded-full text-xs font-bold uppercase tracking-wider transition-all duration-300"
-                :class="rankingTab === 'today' ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30' : 'text-zinc-500 hover:text-white'"
+                :class="rankingTab === 'today' ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30' : 'text-white/80 font-semibold hover:text-white'"
               >
                 今日
               </button>
               <button 
                 @click="rankingTab = 'yesterday'" 
                 class="flex-1 py-2 px-4 rounded-full text-xs font-bold uppercase tracking-wider transition-all duration-300"
-                :class="rankingTab === 'yesterday' ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30' : 'text-zinc-500 hover:text-white'"
+                :class="rankingTab === 'yesterday' ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/30' : 'text-white/80 font-semibold hover:text-white'"
               >
                 昨日
               </button>
@@ -2458,7 +2488,7 @@ const submitWithdraw = async () => {
             <!-- 加载状态 -->
             <div v-if="isLoadingRanking" class="py-12 text-center">
               <div class="w-8 h-8 border-2 border-amber-500 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-              <p class="text-zinc-500 text-sm">加载排行榜数据中...</p>
+              <p class="text-white/80 font-semibold text-sm">加载排行榜数据中...</p>
             </div>
             
             <template v-else>
@@ -2480,7 +2510,7 @@ const submitWithdraw = async () => {
                         <Medal class="w-7 h-7 text-white" />
                       </div>
                       <div class="flex flex-col">
-                        <span class="text-xs text-zinc-500 uppercase font-bold tracking-widest">员工ID</span>
+                        <span class="text-xs text-white/80 font-semibold uppercase font-bold tracking-widest">员工ID</span>
                         <span class="text-base font-black text-white">{{ monthlyTopUser.empId }}</span>
                       </div>
                     </div>
@@ -2513,9 +2543,9 @@ const submitWithdraw = async () => {
 
                 <!-- TOP 10 列表项循环 -->
                 <div v-if="(rankingTab === 'today' ? dailyLeaderboard : yesterdayLeaderboard).length === 0" class="py-12 text-center">
-                  <TrendingUp class="w-12 h-12 text-zinc-700 mx-auto mb-4" />
-                  <p class="text-zinc-500 text-sm">暂无排行数据</p>
-                  <p class="text-zinc-600 text-xs mt-2">{{ rankingTab === 'today' ? '今日数据将在5分钟后更新' : yesterdayDate + ' 暂无数据' }}</p>
+                  <TrendingUp class="w-12 h-12 text-white/60 mx-auto mb-4" />
+                  <p class="text-white/80 font-semibold text-sm">暂无排行数据</p>
+                  <p class="text-white/70 font-semibold text-xs mt-2">{{ rankingTab === 'today' ? '今日数据将在5分钟后更新' : yesterdayDate + ' 暂无数据' }}</p>
                 </div>
                 <div v-else class="space-y-4">
                   <div v-for="user in (rankingTab === 'today' ? dailyLeaderboard : yesterdayLeaderboard)" :key="user.rank" 
@@ -2535,7 +2565,7 @@ const submitWithdraw = async () => {
                             user.rank === 1 ? 'bg-gradient-to-br from-amber-400 to-amber-600 text-black shadow-lg shadow-amber-500/40 ring-2 ring-amber-500/20' : 
                             user.rank === 2 ? 'bg-gradient-to-br from-zinc-200 to-zinc-400 text-black shadow-lg shadow-zinc-400/40 ring-2 ring-zinc-400/20' : 
                             user.rank === 3 ? 'bg-gradient-to-br from-orange-400 to-orange-600 text-black shadow-lg shadow-orange-500/40 ring-2 ring-orange-500/20' : 
-                            'bg-zinc-800 text-zinc-400' 
+                            'bg-zinc-800 text-white/70 font-semibold' 
                           ]"
                         >
                           <!-- 冠军特有小皇冠图标 -->
@@ -2546,7 +2576,7 @@ const submitWithdraw = async () => {
                         <!-- 员工ID & 指标数据 -->
                         <div class="flex items-center gap-3 flex-1">
                           <div class="flex flex-col min-w-[60px]">
-                            <span class="text-[10px] text-zinc-500 uppercase font-bold tracking-widest">员工ID</span>
+                            <span class="text-[10px] text-white/80 font-semibold uppercase font-bold tracking-widest">员工ID</span>
                             <span class="text-sm font-black text-white">{{ user.empId }}</span>
                           </div>
                           
@@ -2586,7 +2616,7 @@ const submitWithdraw = async () => {
           
           <!-- 底部脚注 -->
           <div class="p-8 border-t border-white/5 text-center">
-            <p class="text-[10px] text-zinc-600 uppercase tracking-[0.2em]">{{ rankingTab === 'today' ? '排行榜每5分钟自动更新一次' : '昨日数据已缓存，每日00:00更新' }}</p>
+            <p class="text-[10px] text-white/70 font-semibold uppercase tracking-[0.2em]">{{ rankingTab === 'today' ? '排行榜每5分钟自动更新一次' : '昨日数据已缓存，每日00:00更新' }}</p>
           </div>
         </div>
       </div>
@@ -2608,7 +2638,7 @@ const submitWithdraw = async () => {
             <!-- 关闭按钮 -->
             <button 
               @click="showWeekendEvent = false"
-              class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/20 transition-all z-10"
+              class="absolute top-4 right-4 w-8 h-8 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center text-white/70 font-semibold hover:text-white hover:bg-white/20 transition-all z-10"
             >
               <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -2665,7 +2695,7 @@ const submitWithdraw = async () => {
     <footer class="text-center mt-8 px-6 pb-8">
       <div class="inline-flex items-center px-4 py-2 rounded-full bg-white/2 border border-white/5">
         <div class="w-1 h-1 bg-zinc-700 rounded-full mr-2" />
-        <p class="text-zinc-600 text-[9px] uppercase tracking-[0.4em]">
+        <p class="text-white/70 font-semibold text-[9px] uppercase tracking-[0.4em]">
           安全加密连接已建立
         </p>
         <div class="w-1 h-1 bg-zinc-700 rounded-full ml-2" />
@@ -2687,7 +2717,7 @@ const submitWithdraw = async () => {
             </div>
             <button 
               @click="closeWithdrawModal"
-              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-zinc-500 hover:text-white"
+              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white"
             >
               <LogOut class="w-4 h-4 rotate-90" />
             </button>
@@ -2703,19 +2733,19 @@ const submitWithdraw = async () => {
                 </svg>
               </div>
               <h4 class="text-lg font-bold text-white mb-2">提现申请已提交</h4>
-              <p class="text-sm text-zinc-500">财务将在3个工作日内处理您的提现申请</p>
+              <p class="text-sm text-white/80 font-semibold">财务将在3个工作日内处理您的提现申请</p>
             </div>
             
             <!-- 提现表单 -->
             <div v-else class="space-y-6">
               <!-- 提现金额 -->
               <div class="glass-card rounded-2xl p-4">
-                <p class="text-zinc-500 text-[10px] uppercase tracking-wider mb-2">可提现金额</p>
+                <p class="text-white/80 font-semibold text-[10px] uppercase tracking-wider mb-2">可提现金额</p>
                 <div class="flex items-baseline">
                   <span class="text-3xl font-bold text-blue-400">¥{{ withdrawAmount }}</span>
-                  <span class="text-sm text-zinc-500 ml-1">元</span>
+                  <span class="text-sm text-white/80 font-semibold ml-1">元</span>
                 </div>
-                <p class="text-[10px] text-zinc-600 mt-2">
+                <p class="text-[10px] text-white/70 font-semibold mt-2">
                   {{ Math.floor(lastMonthGold).toLocaleString() }} 金币 ÷ 1000 = ¥{{ withdrawAmount }}
                 </p>
               </div>
@@ -2779,7 +2809,7 @@ const submitWithdraw = async () => {
             </div>
             <button 
               @click="closeWithdrawRecordsModal"
-              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-zinc-500 hover:text-white"
+              class="w-8 h-8 rounded-full bg-white/5 flex items-center justify-center text-white/80 font-semibold hover:text-white"
             >
               <LogOut class="w-4 h-4 rotate-90" />
             </button>
@@ -2790,17 +2820,17 @@ const submitWithdraw = async () => {
             <!-- 加载状态 -->
             <div v-if="isLoadingWithdrawRecords" class="py-12 text-center">
               <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4 animate-spin">
-                <CreditCard class="w-5 h-5 text-zinc-700" />
+                <CreditCard class="w-5 h-5 text-white/60" />
               </div>
-              <p class="text-xs text-zinc-600 uppercase tracking-widest">加载中...</p>
+              <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">加载中...</p>
             </div>
             
             <!-- 空状态 -->
             <div v-else-if="withdrawRecords.length === 0" class="py-12 text-center">
               <div class="w-12 h-12 bg-white/5 rounded-full flex items-center justify-center mx-auto mb-4">
-                <CreditCard class="w-5 h-5 text-zinc-700" />
+                <CreditCard class="w-5 h-5 text-white/60" />
               </div>
-              <p class="text-xs text-zinc-600 uppercase tracking-widest">暂无提现记录</p>
+              <p class="text-xs text-white/70 font-semibold uppercase tracking-widest">暂无提现记录</p>
             </div>
             
             <!-- 提现记录列表 -->
@@ -2853,7 +2883,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/" 
           class="flex flex-col items-center transition-all duration-300"
-          :class="$route.path === '/' ? 'text-emerald-400 scale-105' : 'text-zinc-400 hover:text-zinc-300'"
+          :class="$route.path === '/' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
         >
           <TrendingUp class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">电子手工</span>
@@ -2861,7 +2891,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/lottery" 
           class="flex flex-col items-center transition-all duration-300 relative"
-          :class="$route.path === '/lottery' ? 'text-emerald-400 scale-105' : 'text-zinc-400 hover:text-zinc-300'"
+          :class="$route.path === '/lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
         >
           <Ticket class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">幸运彩票</span>
@@ -2872,7 +2902,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/welfare-lottery" 
           class="flex flex-col items-center transition-all duration-300 relative"
-          :class="$route.path === '/welfare-lottery' ? 'text-emerald-400 scale-105' : 'text-zinc-400 hover:text-zinc-300'"
+          :class="$route.path === '/welfare-lottery' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
         >
           <Gift class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">福利抽奖</span>
@@ -2886,7 +2916,7 @@ const submitWithdraw = async () => {
         <router-link 
           to="/phone-verification" 
           class="flex flex-col items-center transition-all duration-300"
-          :class="$route.path === '/phone-verification' ? 'text-emerald-400 scale-105' : 'text-zinc-400 hover:text-zinc-300'"
+          :class="$route.path === '/phone-verification' ? 'text-emerald-400 scale-105' : 'text-white/70 font-semibold hover:text-white/90 font-semibold'"
         >
           <Smartphone class="w-6 h-6 mb-1" />
           <span class="text-xs font-medium">手机核销</span>
@@ -3072,5 +3102,45 @@ const submitWithdraw = async () => {
   z-index: 9998 !important;
   background-color: rgba(0, 0, 0, 0.8) !important;
   backdrop-filter: blur(10px) !important;
+}
+
+/* ===== 新年贺岁飘落动画 ===== */
+.ny-petal {
+  position: absolute;
+  top: -30px;
+  pointer-events: none;
+  user-select: none;
+  will-change: transform, opacity;
+  animation: ny-fall linear infinite;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,0.3));
+}
+
+@keyframes ny-fall {
+  0% {
+    transform: translate(0, -20px) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--petal-opacity, 0.7);
+  }
+  50% {
+    transform: translate(var(--drift, 40px), 40vh) rotate(180deg);
+  }
+  90% {
+    opacity: var(--petal-opacity, 0.7);
+  }
+  100% {
+    transform: translate(calc(var(--drift, 40px) * -1), 110vh) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+/* 金色脉冲光环（看广告按钮） */
+@keyframes ping-slow {
+  0% { transform: scale(1); opacity: 0.8; }
+  80%, 100% { transform: scale(1.12); opacity: 0; }
+}
+.animate-ping-slow {
+  animation: ping-slow 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
 }
 </style>
