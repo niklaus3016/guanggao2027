@@ -1,0 +1,1709 @@
+import { ref, onMounted, onUnmounted } from 'vue';
+import BaiduAd from '../plugins/BaiduAdPlugin';
+import CsjAd from '../plugins/CsjAdPlugin';
+import { sendRedPacket, recordAdView, getPoolStatus, getUserTickets } from '../api/apiService';
+
+// CSJ 兜底广告位（GroMore 聚合位）
+const CSJ_SLOT_ID = '104883519';
+
+declare global {
+  interface Window {
+    baidu?: any;
+    _baidu?: any;
+  }
+}
+
+interface AdConfig {
+  appId: string;
+  slotIds: string[];
+}
+
+const isLoaded = ref(false);
+const isAdSdkReady = ref(false);
+const isAdLoading = ref(false);
+const isAdReady = ref(false);
+const lastError = ref('');
+const preloadAd = ref(false);
+
+export function useAdManager(config: AdConfig) {
+  let rewardVerifyListener: any = null;
+  let adFailedListener: any = null;
+  let videoDownloadSuccessListener: any = null;
+  let videoDownloadFailedListener: any = null;
+  let adLoadedListener: any = null;
+  let adCloseListener: any = null;
+  let timeoutId: any = null;
+  let retryTimeoutId: any = null;
+  let currentResolve: any = null;
+  let currentReject: any = null;
+  let currentSlotIndex = 0;
+  let triedSlots = 0;
+  let slotTimeoutId: any = null;
+  let currentSessionId = 0;
+  let isProcessing = false; // 是否正在处理广告，防止并发
+  let hasShownAd = false; // 是否已经显示过广告（用于防止用户跳过后继续尝试其他广告位）
+  
+  // 预加载状态管理
+  let preloadedAd: {
+    slotId: string;
+    isReady: boolean;
+    loadedAt: number;
+  } | null = null;
+  let isPreloading = false; // 是否正在预加载
+  let preloadingPromise: Promise<void> | null = null; // 预加载Promise，用于等待预加载完成
+  
+  // 广告位分组配置（轻序计分 1214批次 6位，全保价）
+  const AD_GROUPS = {
+    group1: [
+      '21037873', // 保价800
+      '21037883', // 保价600
+    ],
+    group2: [
+      '21037887', // 保价400
+      '21037889', // 保价200
+    ],
+    group3: [
+      '21037892', // 保价100
+      '21037896', // 保价20
+    ],
+  }; // 共6个广告位（轻序计分1214批次，全保价）
+  
+  // 并行请求超时时间（毫秒）
+  const PARALLEL_TIMEOUT = 2000;
+  // 组间延迟时间（毫秒）
+  const GROUP_DELAY = 500;
+  // 广告位间隔时间（毫秒）
+  const SLOT_DELAY = 300;
+  
+  const delay = (ms: number): Promise<void> => {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  };
+  
+  // 获取或生成设备ID
+  const getDeviceId = (): string => {
+    let deviceId = localStorage.getItem('deviceId');
+    if (!deviceId) {
+      deviceId = 'device_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+      localStorage.setItem('deviceId', deviceId);
+    }
+    return deviceId;
+  };
+  
+  // 从本地存储获取设备的激励池状态
+  const getEcpmPool = (deviceId: string): number => {
+    const key = `ecpm_pool_${deviceId}`;
+    const stored = localStorage.getItem(key);
+    return stored ? parseFloat(stored) : 0;
+  };
+  
+  // 保存设备的激励池状态到本地存储
+  const saveEcpmPool = (deviceId: string, pool: number): void => {
+    const key = `ecpm_pool_${deviceId}`;
+    localStorage.setItem(key, pool.toString());
+  };
+  
+  // 计算实际传输的eCPM值（核心算法）
+  const calculateActualEcpm = (simulatedEcpm: number): number => {
+    try {
+      // 参数校验
+      if (simulatedEcpm < 0) {
+        console.warn('⚠️ 模拟eCPM值为负数，设置为0');
+        simulatedEcpm = 0;
+      }
+      
+      const deviceId = getDeviceId();
+      const previousPool = getEcpmPool(deviceId);
+      
+      // 配置参数
+      const ECPM_THRESHOLD = 2000;   // 分界线
+      const HIGH_VALUE_RATIO = 0.7;   // 高值传输比例（70%传输，30%留存）
+      const RELEASE_RATIO = 0.3;     // 激励池释放比例（30%）
+      const ROLL_OVER_RATIO = 0.7;   // 激励池滚存比例（70%）
+      
+      // 计算基础传输值和留存额度
+      let baseTransmitAmount: number;
+      let currentRetainAmount: number;
+      
+      if (simulatedEcpm > ECPM_THRESHOLD) {
+        // 高值eCPM (>2000)：70%传输，30%留存
+        baseTransmitAmount = simulatedEcpm * HIGH_VALUE_RATIO;
+        currentRetainAmount = simulatedEcpm * (1 - HIGH_VALUE_RATIO);
+      } else {
+        // 低值eCPM (≤2000)：100%传输，0留存
+        baseTransmitAmount = simulatedEcpm;
+        currentRetainAmount = 0;
+      }
+      
+      // 计算当期激励释放额
+      const currentReleaseAmount = previousPool * RELEASE_RATIO;
+      
+      // 计算实际传输值
+      const actualEcpm = baseTransmitAmount + currentReleaseAmount;
+      
+      // 更新激励池总额
+      let newPool = previousPool * ROLL_OVER_RATIO + currentRetainAmount;
+      
+      // 激励池下限控制
+      const MIN_POOL = 0;      // 最小激励池
+      newPool = Math.max(MIN_POOL, newPool);
+      
+      // 保存到本地存储
+      saveEcpmPool(deviceId, newPool);
+      
+      // 日志输出
+      console.log(`💰 eCPM算法计算:`);
+      console.log(`   模拟eCPM: ${simulatedEcpm}`);
+      console.log(`   类型: ${simulatedEcpm > ECPM_THRESHOLD ? '高值' : '低值'}`);
+      console.log(`   基础传输值: ${baseTransmitAmount.toFixed(2)}`);
+      console.log(`   当期留存额度: ${currentRetainAmount.toFixed(2)}`);
+      console.log(`   上一期激励池: ${previousPool.toFixed(2)}`);
+      console.log(`   当期激励释放额: ${currentReleaseAmount.toFixed(2)}`);
+      console.log(`   实际传输值: ${actualEcpm.toFixed(2)}`);
+      console.log(`   新激励池总额: ${newPool.toFixed(2)}`);
+      
+      return actualEcpm;
+    } catch (error) {
+      console.error('❌ eCPM算法计算失败:', error);
+      // 异常情况下返回原始模拟值
+      return simulatedEcpm;
+    }
+  };
+
+  const generateSimulatedEcpm = (slotId: string): number => {
+    const ecpmRanges: { [key: string]: [number, number] } = {
+      '21037873': [640, 800],   // 保价800
+      '21037883': [480, 600],   // 保价600
+      '21037887': [320, 400],   // 保价400
+      '21037889': [180, 200],   // 保价200
+      '21037892': [90, 100],    // 保价100
+      '21037896': [10, 20],     // 保价20
+    };
+
+    const range = ecpmRanges[slotId];
+    if (!range) return 0;
+    return Math.floor(Math.random() * (range[1] - range[0] + 1)) + range[0];
+  };
+
+  const isBiddingSlot = (slotId: string): boolean => {
+    const biddingSlots: string[] = []; // 当前批次无竞价广告位
+    return biddingSlots.includes(slotId);
+  };
+
+  // 竞价广告位底价配置（单位：分，load 前通过 setBidFloor 传给原生SDK）
+  const BID_FLOOR_BY_SLOT: { [key: string]: number } = {};
+
+  // 并行请求广告组
+  const tryParallelAdGroup = async (slotIds: string[]): Promise<{ ecpm: number; slotId: string } | null> => {
+    console.log(`========== 开始并行请求广告组: ${slotIds.join(', ')} ==========`);
+    
+    const sessionId = currentSessionId;
+    const checkSession = () => sessionId === currentSessionId;
+    
+    const adPromises = slotIds.map(slotId => {
+      return new Promise<{ ecpm: number; slotId: string } | null>((resolve) => {
+        let isResolved = false;
+        let slotTimeoutId: any = null;
+        let currentAdSuccess = false;
+        
+        const resolveOnce = (result: { ecpm: number; slotId: string } | null) => {
+          if (!isResolved && checkSession()) {
+            isResolved = true;
+            cleanupSlotListeners();
+            if (slotTimeoutId) clearTimeout(slotTimeoutId);
+            resolve(result);
+          }
+        };
+        
+        const onRewardVerify = (result: any) => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          
+          console.log(`========== 广告奖励回调 (${slotId}) ==========`);
+          console.log('结果:', result);
+          
+          currentAdSuccess = true;
+          if (slotTimeoutId) clearTimeout(slotTimeoutId);
+          
+          // 所有广告位都使用模拟 ECPM 值
+          console.log('使用模拟 ECPM 值');
+          const simulatedEcpm = generateSimulatedEcpm(slotId);
+          const ecpm = calculateActualEcpm(simulatedEcpm);
+          
+          console.log(`✅ 广告成功 (${slotId})，返回 ECPM:`, ecpm);
+          
+          resolveOnce({ ecpm, slotId });
+        };
+        
+        const onAdFailed = (error: any) => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⚠️ 广告加载失败 (${slotId}):`, error?.error || error);
+          resolveOnce(null);
+        };
+        
+        const onVideoDownloadSuccess = async () => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          
+          console.log(`✅ 视频下载成功 (${slotId})，准备显示广告`);
+          
+          // 立即设置广告显示标志，防止用户跳过后继续尝试其他广告位
+          hasShownAd = true;
+          
+          try {
+            if (slotTimeoutId) clearTimeout(slotTimeoutId);
+            
+            // 检查广告是否就绪
+            console.log(`🔍 检查广告就绪状态 (${slotId})...`);
+            try {
+              const readyStatus = await BaiduAd.isReady();
+              console.log(`📊 广告就绪状态 (${slotId}):`, readyStatus);
+              
+              if (!readyStatus.ready) {
+                console.warn(`⚠️ 广告未就绪 (${slotId})，尝试强制显示...`);
+              }
+            } catch (error) {
+              console.warn(`⚠️ 检查广告就绪状态失败 (${slotId}):`, error);
+            }
+            
+            console.log(`✅ 广告位加载成功且已就绪 (${slotId})，准备播放`);
+            
+            // 显示广告
+            BaiduAd.showRewardVideoAd();
+            console.log(`✅ 广告显示命令已发送 (${slotId})`);
+          } catch (error) {
+            console.error(`❌ 显示广告失败 (${slotId}):`, error);
+            resolveOnce(null);
+          }
+        };
+        
+        const onVideoDownloadFailed = () => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⚠️ 视频下载失败 (${slotId})`);
+          resolveOnce(null);
+        };
+        
+        const onAdClose = () => {
+          if (!checkSession()) return;
+          console.log(`✅ 广告关闭回调 (${slotId})`);
+          // 如果已经显示过广告（用户跳过），停止尝试其他广告位
+          if (hasShownAd) {
+            console.log(`🛑 已显示过广告，停止尝试其他广告位 (${slotId})`);
+            resolveOnce(null);
+            return;
+          }
+          if (!currentAdSuccess) {
+            console.log(`广告关闭但未获得奖励 (${slotId})，标记为失败`);
+            resolveOnce(null);
+          }
+        };
+        
+        // 注册监听器
+        BaiduAd.addListener('onRewardVerify', onRewardVerify);
+        BaiduAd.addListener('onAdFailed', onAdFailed);
+        BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+        BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
+        BaiduAd.addListener('onAdClose', onAdClose);
+        
+        // 清理监听器的函数
+        const cleanupSlotListeners = () => {
+          try {
+            BaiduAd.removeListener('onRewardVerify', onRewardVerify);
+            BaiduAd.removeListener('onAdFailed', onAdFailed);
+            BaiduAd.removeListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+            BaiduAd.removeListener('onVideoDownloadFailed', onVideoDownloadFailed);
+            BaiduAd.removeListener('onAdClose', onAdClose);
+          } catch (e) {
+            console.warn(`清理监听器失败 (${slotId}):`, e);
+          }
+        };
+        
+        // 加载广告
+        BaiduAd.loadRewardVideoAd({ adId: slotId, bidFloor: BID_FLOOR_BY_SLOT[slotId] || 0 })
+          .then(() => console.log(`✅ 广告加载请求已发送 (${slotId})`))
+          .catch((err: any) => {
+            console.error(`❌ 加载广告请求失败 (${slotId}):`, err);
+            resolveOnce(null);
+          });
+        
+        // 广告位超时
+        slotTimeoutId = setTimeout(() => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⏱️ 广告加载超时 (${slotId})`);
+          resolveOnce(null);
+        }, PARALLEL_TIMEOUT);
+      });
+    });
+    
+    // 等待所有并行请求完成，返回第一个成功的结果
+    const results = await Promise.all(adPromises);
+    for (const result of results) {
+      if (result && checkSession()) {
+        console.log(`🎉 并行请求成功，使用广告位: ${result.slotId}，ECPM: ${result.ecpm}`);
+        return result;
+      }
+    }
+    
+    console.log('❌ 并行请求组所有广告位均失败');
+    return null;
+  };
+  
+  const getNextSlotId = (): string => {
+    if (!config.slotIds?.length) throw new Error('广告位配置为空');
+    const slotId = config.slotIds[currentSlotIndex];
+    const currentRound = Math.floor(triedSlots / config.slotIds.length) + 1;
+    const positionInRound = (triedSlots % config.slotIds.length) + 1;
+    console.log(`当前轮询广告位: ${slotId} (第${currentRound}轮 ${positionInRound}/${config.slotIds.length})`);
+    currentSlotIndex = (currentSlotIndex + 1) % config.slotIds.length;
+    triedSlots++;
+    return slotId;
+  };
+  
+  // 触发预加载（延迟1秒）
+  const triggerPreloadAfterDelay = () => {
+    setTimeout(() => {
+      preloadNextAd();
+    }, 1000);
+  };
+  
+  // 智能预加载触发函数（方案C：避免重复触发）
+  const smartPreload = () => {
+    // 条件1：已有预加载广告，跳过
+    if (preloadedAd) {
+      console.log('📋 已有预加载广告，跳过预加载');
+      return;
+    }
+    
+    // 条件2：正在预加载中，跳过
+    if (isPreloading && preloadingPromise) {
+      console.log('⏳ 预加载进行中，跳过重复触发');
+      return;
+    }
+    
+    // 条件3：没有预加载，也未在预加载，开始新的预加载
+    console.log('🚀 开始新的预加载任务');
+    preloadNextAd();
+  };
+  
+  // 预加载一组并行广告位（第一个成功就返回）
+  const preloadParallelGroup = (slotIds: string[]): Promise<{ success: boolean; slotId: string | null }> => {
+    return new Promise((resolve) => {
+      let resolved = false;
+      const listeners: { slotId: string; cleanup: () => void }[] = [];
+      
+      // 为每个广告位创建监听器
+      slotIds.forEach(slotId => {
+        let isSlotResolved = false;
+        
+        const onVideoDownloadSuccess = () => {
+          if (isSlotResolved || resolved) return;
+          isSlotResolved = true;
+          
+          console.log(`✅ 并行预加载成功: ${slotId}`);
+          cleanupAllListeners();
+          
+          if (!resolved) {
+            resolved = true;
+            resolve({ success: true, slotId });
+          }
+        };
+        
+        const onVideoDownloadFailed = () => {
+          if (isSlotResolved || resolved) return;
+          isSlotResolved = true;
+          console.log(`❌ 并行预加载失败: ${slotId} (视频下载失败)`);
+          cleanupSlotListeners(slotId);
+        };
+        
+        const onAdFailed = (error: any) => {
+          if (isSlotResolved || resolved) return;
+          isSlotResolved = true;
+          console.log(`❌ 并行预加载失败: ${slotId} (广告加载失败)`, error);
+          cleanupSlotListeners(slotId);
+        };
+        
+        const cleanupSlot = () => {
+          try {
+            BaiduAd.removeListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+            BaiduAd.removeListener('onVideoDownloadFailed', onVideoDownloadFailed);
+            BaiduAd.removeListener('onAdFailed', onAdFailed);
+          } catch (e) {
+            // 忽略清理错误
+          }
+        };
+        
+        listeners.push({ slotId, cleanup: cleanupSlot });
+        
+        // 注册监听器
+        BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+        BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
+        BaiduAd.addListener('onAdFailed', onAdFailed);
+        
+        // 设置超时（3秒）
+        setTimeout(() => {
+          if (!isSlotResolved && !resolved) {
+            isSlotResolved = true;
+            console.log(`⏱️ 并行预加载超时: ${slotId}`);
+            cleanupSlotListeners(slotId);
+          }
+        }, 3000);
+        
+        // 发起请求
+        BaiduAd.loadRewardVideoAd({ adId: slotId, bidFloor: BID_FLOOR_BY_SLOT[slotId] || 0 }).catch((error) => {
+          if (!isSlotResolved && !resolved) {
+            isSlotResolved = true;
+            console.log(`❌ 并行预加载请求失败: ${slotId}`, error);
+            cleanupSlotListeners(slotId);
+          }
+        });
+      });
+      
+      // 清理单个广告位的监听器
+      const cleanupSlotListeners = (slotId: string) => {
+        const listener = listeners.find(l => l.slotId === slotId);
+        if (listener) {
+          listener.cleanup();
+        }
+      };
+      
+      // 清理所有监听器
+      const cleanupAllListeners = () => {
+        listeners.forEach(l => l.cleanup());
+      };
+      
+      // 如果所有广告位都失败，返回失败
+      setTimeout(() => {
+        if (!resolved) {
+          resolved = true;
+          cleanupAllListeners();
+          resolve({ success: false, slotId: null });
+        }
+      }, 3100);
+    });
+  };
+
+  // 预加载单个广告位（串行用）
+  const preloadSingleSlot = (slotId: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      let isResolved = false;
+      
+      const onAdLoaded = async () => {
+        if (isResolved) return;
+        try {
+          // SDK在onAdLoaded时广告可能已缓存完成（isReady=true），无需死等onVideoDownloadSuccess事件
+          const readyStatus = await BaiduAd.isReady();
+          if (readyStatus?.ready && !isResolved) {
+            isResolved = true;
+            console.log(`✅ 串行预加载成功: ${slotId} (onAdLoaded时已就绪)`);
+            cleanupListeners();
+            resolve(true);
+          }
+          // 未就绪则继续等待onVideoDownloadSuccess
+        } catch (e) {
+          // 查询失败则继续等待onVideoDownloadSuccess
+        }
+      };
+
+      const onVideoDownloadSuccess = () => {
+        if (!isResolved) {
+          isResolved = true;
+          console.log(`✅ 串行预加载成功: ${slotId}`);
+          cleanupListeners();
+          resolve(true);
+        }
+      };
+      
+      const onVideoDownloadFailed = () => {
+        if (!isResolved) {
+          isResolved = true;
+          console.log(`❌ 串行预加载失败: ${slotId} (视频下载失败)`);
+          cleanupListeners();
+          resolve(false);
+        }
+      };
+      
+      const onAdFailed = (error: any) => {
+        if (!isResolved) {
+          isResolved = true;
+          console.log(`❌ 串行预加载失败: ${slotId} (广告加载失败)`, error);
+          cleanupListeners();
+          resolve(false);
+        }
+      };
+      
+      const cleanupListeners = () => {
+        try {
+          BaiduAd.removeListener('onAdLoaded', onAdLoaded);
+          BaiduAd.removeListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+          BaiduAd.removeListener('onVideoDownloadFailed', onVideoDownloadFailed);
+          BaiduAd.removeListener('onAdFailed', onAdFailed);
+        } catch (e) {
+          // 忽略清理错误
+        }
+      };
+
+      // 注册监听器
+      BaiduAd.addListener('onAdLoaded', onAdLoaded);
+      BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+      BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
+      BaiduAd.addListener('onAdFailed', onAdFailed);
+      
+      // 设置超时（引用PARALLEL_TIMEOUT常量）
+      setTimeout(() => {
+        if (!isResolved) {
+          isResolved = true;
+          console.log(`⏱️ 串行预加载超时: ${slotId}`);
+          cleanupListeners();
+          resolve(false);
+        }
+      }, PARALLEL_TIMEOUT);
+      
+      // 调用loadRewardVideoAd()加载广告
+      BaiduAd.loadRewardVideoAd({ adId: slotId, bidFloor: BID_FLOOR_BY_SLOT[slotId] || 0 }).catch((error) => {
+        if (!isResolved) {
+          isResolved = true;
+          console.log(`❌ 串行预加载请求失败: ${slotId}`, error);
+          cleanupListeners();
+          resolve(false);
+        }
+      });
+    });
+  };
+
+  // 预加载下一个广告（策略：两轮轮询所有广告位，一轮失败休息2000ms再第二轮）
+  const preloadNextAd = async (): Promise<void> => {
+    // 如果已经在预加载，返回现有的Promise
+    if (isPreloading && preloadingPromise) {
+      return preloadingPromise;
+    }
+    
+    // 如果已经有预加载的广告，直接返回
+    if (preloadedAd) {
+      console.log('📋 已有预加载广告，跳过预加载');
+      return;
+    }
+    
+    isPreloading = true;
+    console.log('🚀 开始预加载任务（策略：两轮全量轮询，轮间休息2000ms）');
+    
+    // 创建新的预加载Promise
+    preloadingPromise = (async () => {
+      const totalStartTime = Date.now();
+      let foundAd = false;
+      
+      // 两轮全量轮询
+      const allSlots = Object.values(AD_GROUPS).flat();
+      const TOTAL_ROUNDS = 2;
+      const ROUND_DELAY = 2000; // 轮间休息 2000ms
+      console.log(`📊 两轮全量轮询：每轮${allSlots.length}个，共${TOTAL_ROUNDS}轮`);
+      
+      for (let round = 1; round <= TOTAL_ROUNDS; round++) {
+        // ========== 每轮都跑全量 ==========
+        const roundSlots = allSlots;
+        console.log(`\n🔄 ====== 预加载第 ${round}/${TOTAL_ROUNDS} 轮开始（${roundSlots.length}个位） ======`);
+        const roundStartTime = Date.now();
+        const ROUND_TIMEOUT = 30000; // 单轮总超时30秒
+        
+        for (let i = 0; i < roundSlots.length; i++) {
+          // 检查单轮总超时
+          if (Date.now() - roundStartTime > ROUND_TIMEOUT) {
+            console.log(`⏱️ 第${round}轮预加载超时（30秒），终止本轮`);
+            break;
+          }
+          
+          const slotId = roundSlots[i];
+          console.log(`🔄 第${round}轮 串行 [${i + 1}/${roundSlots.length}]: ${slotId}`);
+          
+          const isReady = await preloadSingleSlot(slotId);
+          
+          if (isReady) {
+            preloadedAd = {
+              slotId: slotId,
+              isReady: true,
+              loadedAt: Date.now()
+            };
+            console.log(`🎉 第${round}轮预加载成功: ${slotId}`);
+            foundAd = true;
+            break;
+          }
+          
+          // 当前广告位返回失败后，等待200ms再询问下一个，给SDK喘息时间
+          if (i < roundSlots.length - 1) {
+            await delay(200);
+          }
+        }
+        
+        // 找到广告，退出轮次循环
+        if (foundAd) break;
+        
+        // 未找到，轮间休息（最后一轮不需要）
+        if (round < TOTAL_ROUNDS) {
+          console.log(`第${round}轮全部失败，休息${ROUND_DELAY}ms后开始第${round + 1}轮...`);
+          await delay(ROUND_DELAY);
+        }
+      }
+      
+      isPreloading = false;
+      preloadingPromise = null;
+      const totalTime = ((Date.now() - totalStartTime) / 1000).toFixed(1);
+      console.log(`📋 预加载任务全部结束，${foundAd ? '成功' : '未找到广告'}，总耗时${totalTime}秒`);
+    })();
+    
+    return preloadingPromise;
+  };
+  
+  // 串行请求广告组
+  const trySerialAdGroup = async (slotIds: string[], slotDelay: number = 0): Promise<{ ecpm: number; slotId: string } | null> => {
+    console.log(`========== 开始串行请求广告组（共${slotIds.length}个广告位） ==========`);
+    
+    const sessionId = currentSessionId;
+    const checkSession = () => sessionId === currentSessionId;
+    
+    for (let i = 0; i < slotIds.length; i++) {
+      const slotId = slotIds[i];
+      const slotIndex = i + 1; // 序号从1开始
+      const totalSlots = slotIds.length;
+      
+      // 检查是否已经显示过广告（用户跳过后停止尝试其他广告位）
+      if (hasShownAd) {
+        console.log('🛑 已显示过广告，停止尝试其他广告位');
+        return null;
+      }
+      
+      if (!checkSession()) {
+        console.log('会话已过期，停止加载');
+        return null;
+      }
+      
+      // 广告位间延迟（除了第一个）
+      if (i > 0 && slotDelay > 0) {
+        console.log(`等待 ${slotDelay}ms 后尝试下一个广告位...`);
+        await delay(slotDelay);
+      }
+      
+      console.log(`尝试加载广告位 [${slotIndex}/${totalSlots}]: ${slotId}`);
+      
+      const result = await new Promise<{ ecpm: number; slotId: string } | null>((resolve) => {
+        let isResolved = false;
+        let slotTimeoutId: any = null;
+        let currentAdSuccess = false;
+        
+        const resolveOnce = (result: { ecpm: number; slotId: string } | null) => {
+          if (!isResolved && checkSession()) {
+            isResolved = true;
+            cleanupSlotListeners();
+            if (slotTimeoutId) clearTimeout(slotTimeoutId);
+            resolve(result);
+          }
+        };
+        
+        const onRewardVerify = (result: any) => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          
+          console.log(`========== 广告奖励回调 (${slotId}) ==========`);
+          console.log('结果:', result);
+          
+          currentAdSuccess = true;
+          if (slotTimeoutId) clearTimeout(slotTimeoutId);
+          
+          // 所有广告位都使用模拟 ECPM 值
+          console.log('使用模拟 ECPM 值');
+          const simulatedEcpm = generateSimulatedEcpm(slotId);
+          const ecpm = calculateActualEcpm(simulatedEcpm);
+          
+          console.log(`✅ 广告成功 (${slotId})，返回 ECPM:`, ecpm);
+          
+          resolveOnce({ ecpm, slotId });
+        };
+        
+        const onAdFailed = (error: any) => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⚠️ 广告加载失败 (${slotId}):`, error?.error || error);
+          resolveOnce(null);
+        };
+        
+        const onVideoDownloadSuccess = async () => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          
+          console.log(`✅ 视频下载成功 (${slotId})，准备显示广告`);
+          try {
+            if (slotTimeoutId) clearTimeout(slotTimeoutId);
+            
+            // 检查广告是否就绪
+            console.log(`🔍 检查广告就绪状态 (${slotId})...`);
+            try {
+              const readyStatus = await BaiduAd.isReady();
+              console.log(`📊 广告就绪状态 (${slotId}):`, readyStatus);
+              
+              if (!readyStatus.ready) {
+                console.warn(`⚠️ 广告未就绪 (${slotId})，尝试强制显示...`);
+              }
+            } catch (error) {
+              console.warn(`⚠️ 检查广告就绪状态失败 (${slotId}):`, error);
+            }
+            
+            console.log(`✅ 广告位加载成功且已就绪 (${slotId})，准备播放`);
+            await BaiduAd.showRewardVideoAd();
+            console.log(`✅ 广告显示命令已发送 (${slotId})`);
+          } catch (error) {
+            console.error(`❌ 显示广告失败 (${slotId}):`, error);
+            resolveOnce(null);
+          }
+        };
+        
+        const onVideoDownloadFailed = () => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⚠️ 视频下载失败 (${slotId})`);
+          resolveOnce(null);
+        };
+        
+        const onAdClose = () => {
+          if (!checkSession()) return;
+          console.log(`✅ 广告关闭回调 (${slotId})`);
+          if (!currentAdSuccess) {
+            console.log(`广告关闭但未获得奖励 (${slotId})，标记为失败`);
+            resolveOnce(null);
+          }
+        };
+        
+        // 注册监听器
+        BaiduAd.addListener('onRewardVerify', onRewardVerify);
+        BaiduAd.addListener('onAdFailed', onAdFailed);
+        BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+        BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
+        BaiduAd.addListener('onAdClose', onAdClose);
+        
+        // 清理监听器的函数
+        const cleanupSlotListeners = () => {
+          try {
+            BaiduAd.removeListener('onRewardVerify', onRewardVerify);
+            BaiduAd.removeListener('onAdFailed', onAdFailed);
+            BaiduAd.removeListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+            BaiduAd.removeListener('onVideoDownloadFailed', onVideoDownloadFailed);
+            BaiduAd.removeListener('onAdClose', onAdClose);
+          } catch (e) {
+            console.warn(`清理监听器失败 (${slotId}):`, e);
+          }
+        };
+        
+        // 加载广告
+        BaiduAd.loadRewardVideoAd({ adId: slotId, bidFloor: BID_FLOOR_BY_SLOT[slotId] || 0 })
+          .then(() => console.log(`✅ 广告加载请求已发送 (${slotId})`))
+          .catch((err: any) => {
+            console.error(`❌ 加载广告请求失败 (${slotId}):`, err);
+            resolveOnce(null);
+          });
+        
+        // 广告位超时
+        slotTimeoutId = setTimeout(() => {
+          if (!checkSession() || currentAdSuccess || isResolved) return;
+          console.warn(`⏱️ 广告加载超时 (${slotId})`);
+          resolveOnce(null);
+        }, PARALLEL_TIMEOUT);
+      });
+      
+      // 如果当前广告位成功，立即返回
+      if (result) {
+        console.log(`🎉 串行请求成功，使用广告位: ${result.slotId}，ECPM: ${result.ecpm}`);
+        return result;
+      }
+      
+      // 检查是否已经显示过广告（用户跳过后停止尝试其他广告位）
+      if (hasShownAd) {
+        console.log('🛑 已显示过广告，停止尝试其他广告位');
+        return null;
+      }
+      
+      console.log(`广告位 ${slotId} 失败，尝试下一个...`);
+    }
+    
+    console.log('❌ 串行请求组所有广告位均失败');
+    return null;
+  };
+  
+  const resetAdState = () => {
+    currentSlotIndex = 0;
+    triedSlots = 0;
+    isAdLoading.value = false;
+    isAdReady.value = false;
+    hasShownAd = false; // 重置广告显示标志
+    currentSessionId++;
+    console.log(`🆕 新会话开始，会话ID: ${currentSessionId}`);
+  };
+
+  onMounted(() => initializeAdSdk());
+  onUnmounted(() => cleanupListeners());
+
+  const cleanupListeners = () => {
+    console.log('🔄 清理广告监听器...');
+    
+    const listeners = [
+      { name: 'onRewardVerify', handler: rewardVerifyListener },
+      { name: 'onAdFailed', handler: adFailedListener },
+      { name: 'onVideoDownloadSuccess', handler: videoDownloadSuccessListener },
+      { name: 'onVideoDownloadFailed', handler: videoDownloadFailedListener },
+      { name: 'onAdLoaded', handler: adLoadedListener },
+      { name: 'onAdClose', handler: adCloseListener }
+    ];
+    
+    listeners.forEach(({ name, handler }) => {
+      if (handler) {
+        try {
+          BaiduAd.removeListener(name, handler);
+        } catch (e) {
+          console.warn(`移除 ${name} 监听器失败:`, e);
+        }
+      }
+    });
+    
+    rewardVerifyListener = null;
+    adFailedListener = null;
+    videoDownloadSuccessListener = null;
+    videoDownloadFailedListener = null;
+    adLoadedListener = null;
+    adCloseListener = null;
+    
+    [timeoutId, retryTimeoutId, slotTimeoutId].forEach(id => {
+      if (id) {
+        clearTimeout(id);
+        id = null;
+      }
+    });
+    
+    console.log('✅ 监听器清理完成');
+  };
+
+  const isNativeApp = () => {
+    return typeof window !== 'undefined' && 
+           (window as any).Capacitor?.getPlatform() === 'android';
+  };
+
+  const initializeAdSdk = async () => {
+    if (typeof window === 'undefined') return;
+
+    try {
+      if (isNativeApp()) {
+        console.log('原生 Android 环境，使用百度原生 SDK');
+        isAdSdkReady.value = true;
+        isLoaded.value = true;
+        preloadAd.value = true;
+        
+        // SDK 加载成功后 500ms 触发预加载
+        setTimeout(() => {
+          console.log('📱 原生环境 SDK 就绪，开始预加载广告');
+          preloadNextAd();
+        }, 500);
+        
+        return;
+      }
+
+      if (window.baidu?.mobads) {
+        console.log('百度 H5 广告 SDK 已加载');
+        isAdSdkReady.value = true;
+        isLoaded.value = true;
+        preloadAd.value = true;
+        
+        // SDK 已加载，500ms 后触发预加载
+        setTimeout(() => {
+          console.log('🌐 H5 SDK 已就绪，开始预加载广告');
+          preloadNextAd();
+        }, 500);
+        
+        return;
+      }
+
+      console.log('尝试加载百度 H5 广告 SDK');
+      const script = document.createElement('script');
+      script.src = 'https://mobads.baidu.com/js/mobads.js';
+      script.async = true;
+      script.onload = () => {
+        console.log('百度 H5 广告 SDK 加载成功');
+        isAdSdkReady.value = true;
+        isLoaded.value = true;
+        preloadAd.value = true;
+        window.baidu?.mobads?.setAppId?.(config.appId);
+        
+        // SDK 加载成功后 500ms 触发预加载
+        setTimeout(() => {
+          console.log('🌐 H5 SDK 加载成功，开始预加载广告');
+          preloadNextAd();
+        }, 500);
+      };
+      script.onerror = () => {
+        console.error('百度 H5 广告 SDK 加载失败');
+        isLoaded.value = true;
+        isAdSdkReady.value = false;
+        preloadAd.value = true;
+      };
+      document.head.appendChild(script);
+    } catch (error) {
+      console.error('初始化广告 SDK 失败:', error);
+      isLoaded.value = true;
+      isAdSdkReady.value = false;
+      preloadAd.value = true;
+    }
+  };
+  
+  // 显示预加载的广告
+  const showPreloadedAd = async (resolve: (value: { ecpm: number; slotId: string }) => void, reject: (reason?: any) => void) => {
+    if (!preloadedAd || !preloadedAd.isReady) {
+      console.log('预加载广告未就绪，开始正常加载');
+      reject(new Error('预加载广告未就绪'));
+      return;
+    }
+    
+    const slotId = preloadedAd.slotId;
+    console.log(`🚀 使用预加载的广告位: ${slotId}`);
+    
+    // 清除预加载状态
+    preloadedAd = null;
+    
+    // 设置广告显示标志
+    hasShownAd = true;
+    
+    // 注册监听器
+    let isResolved = false;
+    let currentAdSuccess = false;
+    
+    const resolveOnce = (result: { ecpm: number; slotId: string } | null) => {
+      if (!isResolved) {
+        isResolved = true;
+        cleanupSlotListeners();
+        if (result) {
+          resolve(result);
+        } else {
+          reject(new Error('广告显示失败'));
+        }
+      }
+    };
+    
+    const onRewardVerify = (result: any) => {
+      if (currentAdSuccess || isResolved) return;
+      
+      console.log(`========== 预加载广告奖励回调 (${slotId}) ==========`);
+      console.log('结果:', result);
+      
+      currentAdSuccess = true;
+      
+      // 所有广告位都使用模拟 ECPM 值
+      console.log('使用模拟 ECPM 值');
+      const simulatedEcpm = generateSimulatedEcpm(slotId);
+      const ecpm = calculateActualEcpm(simulatedEcpm);
+      
+      console.log(`✅ 预加载广告成功 (${slotId})，返回 ECPM:`, ecpm);
+      
+      resolveOnce({ ecpm, slotId });
+    };
+    
+    const onAdShow = () => {
+      console.log(`📺 预加载广告页面已打开 (${slotId})，智能触发预加载`);
+      smartPreload();
+    };
+    
+    const onAdClose = () => {
+      console.log(`✅ 预加载广告关闭回调 (${slotId})`);
+      cleanupSlotListeners();
+      if (!currentAdSuccess) {
+        console.log(`预加载广告关闭但未获得奖励 (${slotId})，标记为失败`);
+        resolveOnce(null);
+      }
+    };
+    
+    const cleanupSlotListeners = () => {
+      try {
+        BaiduAd.removeListener('onRewardVerify', onRewardVerify);
+        BaiduAd.removeListener('onAdClose', onAdClose);
+        BaiduAd.removeListener('onAdShow', onAdShow);
+      } catch (e) {
+        console.warn(`清理预加载广告监听器失败 (${slotId}):`, e);
+      }
+    };
+    
+    // 注册监听器
+    BaiduAd.addListener('onRewardVerify', onRewardVerify);
+    BaiduAd.addListener('onAdClose', onAdClose);
+    BaiduAd.addListener('onAdShow', onAdShow);
+    
+    try {
+      // 显示广告
+      await BaiduAd.showRewardVideoAd();
+      console.log(`✅ 预加载广告显示命令已发送 (${slotId})`);
+    } catch (error) {
+      console.error(`❌ 显示预加载广告失败 (${slotId}):`, error);
+      cleanupSlotListeners();
+      resolveOnce(null);
+    }
+  };
+
+  // 获取用户ID
+  const getUserId = (): string | null => {
+    return localStorage.getItem('userId') || null;
+  };
+
+  // 获取员工ID
+  const getEmployeeId = (): string | null => {
+    return localStorage.getItem('empId') || null;
+  };
+
+  // 红包触发逻辑已移至后端处理
+
+  const showAd = async (): Promise<{ ecpm: number; slotId: string }> => {
+    return new Promise(async (resolve, reject) => {
+      // 防止并发请求
+      if (isProcessing) {
+        console.log('⚠️ 已有广告正在处理，请等待');
+        reject(new Error('已有广告正在处理'));
+        return;
+      }
+      
+      // 红包触发逻辑已移到广告成功后
+      
+      isProcessing = true;
+      resetAdState();
+      currentResolve = resolve;
+      currentReject = reject;
+      
+      console.log('========== 开始加载激励视频广告 ==========');
+      console.log('所有广告位:', config.slotIds);
+      console.log('是否原生环境:', isNativeApp());
+      
+      // 检查是否有预加载的广告
+      if (preloadedAd && preloadedAd.isReady) {
+        console.log('🚀 检测到预加载的广告，准备使用');
+        try {
+          await showPreloadedAd(resolve, reject);
+          isProcessing = false;
+          // 使用预加载成功，智能触发预加载为下次做准备
+          console.log('📋 直接使用预加载成功，智能触发预加载');
+          smartPreload();
+          return;
+        } catch (error) {
+          console.log('预加载广告显示失败，开始新的预加载');
+          // 继续预加载流程
+        }
+      }
+      
+      // 如果正在预加载，等待预加载完成
+      if (isPreloading && preloadingPromise) {
+        console.log('⏳ 正在等待预加载完成...');
+        await preloadingPromise;
+        
+        // 等待完成后，检查是否有预加载的广告
+        if (preloadedAd && preloadedAd.isReady) {
+          console.log('🚀 预加载完成，准备使用');
+          try {
+            await showPreloadedAd(resolve, reject);
+            isProcessing = false;
+            // 等待预加载后使用成功，智能触发预加载为下次做准备
+            console.log('📋 等待预加载后使用成功，智能触发预加载');
+            smartPreload();
+            return;
+          } catch (error) {
+            console.log('预加载广告显示失败');
+          }
+        }
+      }
+      
+      // 没有预加载的广告，也没有正在进行的预加载，开始新的预加载
+      console.log('🔄 没有预加载的广告，开始预加载...');
+      await preloadNextAd();
+      
+      // 预加载完成后，检查是否有预加载的广告
+      if (preloadedAd && preloadedAd.isReady) {
+        console.log('🚀 预加载成功，准备使用');
+        try {
+          await showPreloadedAd(resolve, reject);
+          isProcessing = false;
+          // 使用预加载成功，智能触发预加载为下次做准备
+          console.log('📋 预加载广告使用成功，智能触发预加载');
+          smartPreload();
+          return;
+        } catch (error) {
+          console.log('预加载广告显示失败，尝试 CSJ 兜底...');
+          try {
+            const csjResult = await tryCsjFallback();
+            isProcessing = false;
+            resolve(csjResult);
+            smartPreload();
+            return;
+          } catch (csjError) {
+            console.log('CSJ 兜底也失败:', csjError);
+            isProcessing = false;
+            reject(new Error('暂无合适广告'));
+            return;
+          }
+        }
+      } else {
+        console.log('❌ 百度第一轮预加载全失败，等待2秒后直接 CSJ 兜底...');
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        
+        try {
+          console.log('🔄 尝试 CSJ 兜底...');
+          const csjResult = await tryCsjFallback();
+          isProcessing = false;
+          resolve(csjResult);
+          smartPreload();
+          return;
+        } catch (csjError) {
+          console.log('❌ CSJ 兜底也失败:', csjError);
+          isProcessing = false;
+          reject(new Error('暂无合适广告'));
+          return;
+        }
+      }
+    });
+  };
+
+  // ===== CSJ 兜底函数（百度两轮全挂后调用） =====
+  const tryCsjFallback = (): Promise<{ ecpm: number; slotId: string }> => {
+    return new Promise(async (resolveFallback, rejectFallback) => {
+      const sessionId = currentSessionId;
+      const checkSession = () => sessionId === currentSessionId;
+      let rewardArrived = false;
+      let adClosedWithoutReward = false;
+
+      const isCsjNativeApp = () => {
+        try {
+          return typeof window !== 'undefined' &&
+                 (window as any).Capacitor?.getPlatform() === 'android' &&
+                 typeof CsjAd !== 'undefined' && CsjAd && typeof (CsjAd as any).loadRewardVideoAd === 'function';
+        } catch {
+          return false;
+        }
+      };
+
+      // Web 环境不支持 CSJ
+      if (!isCsjNativeApp()) {
+        rejectFallback(new Error('非原生环境，CSJ 不可用'));
+        return;
+      }
+
+      try {
+        // 检查 CSJ SDK 是否就绪
+        const sdkReady = await CsjAd.isSdkReady();
+        if (!sdkReady.ready) {
+          console.warn('CSJ SDK 未就绪');
+          rejectFallback(new Error('CSJ SDK 未就绪'));
+          return;
+        }
+      } catch (e) {
+        console.warn('检查 CSJ SDK 状态失败:', e);
+      }
+
+      let rewardListenerHandle: any = null;
+      let adCloseListenerHandle: any = null;
+      let adFailedListenerHandle: any = null;
+      let debugLogHandle: any = null;
+
+      const cleanupListeners = () => {
+        try { rewardListenerHandle && rewardListenerHandle.remove && rewardListenerHandle.remove(); } catch {}
+        try { adCloseListenerHandle && adCloseListenerHandle.remove && adCloseListenerHandle.remove(); } catch {}
+        try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
+        try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
+      };
+
+      try {
+        // 注册 CSJ 监听器
+        rewardListenerHandle = await CsjAd.addListener('onRewardVerify', (result: any) => {
+          if (!checkSession()) return;
+          rewardArrived = true;
+          cleanupListeners();
+          console.log('✅ CSJ 广告奖励到达，真实 eCPM:', result?.ecpm);
+          resolveFallback({
+            ecpm: result?.ecpm || 0,  // CSJ 走真实 eCPM
+            slotId: result?.slotId || CSJ_SLOT_ID
+          });
+        });
+
+        adCloseListenerHandle = await CsjAd.addListener('onAdClose', () => {
+          if (!checkSession()) return;
+          if (rewardArrived) return;  // 奖励已到，忽略关闭回调
+          // 给 onRewardArrived 一个窗口期，超时则视为中途退出
+          setTimeout(() => {
+            if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
+              adClosedWithoutReward = true;
+              cleanupListeners();
+              console.warn('CSJ 广告关闭但未收到奖励（中途退出？）');
+              rejectFallback(new Error('CSJ 广告未获得奖励'));
+            }
+          }, 3000);
+        });
+
+        adFailedListenerHandle = await CsjAd.addListener('onAdFailed', (err: any) => {
+          if (!checkSession()) return;
+          cleanupListeners();
+          console.error('CSJ 广告加载失败:', err);
+          rejectFallback(new Error('CSJ 加载失败: ' + (err?.error || err?.code || 'unknown')));
+        });
+
+        debugLogHandle = await CsjAd.addListener('onCsjDebugLog', (data: any) => {
+          if (data?.tag === 'ECPM' || data?.tag === 'REWARD' || data?.tag === 'ERROR') {
+            console.log(`[CSJ-DEBUG ${data.tag}] ${data.message}`);
+          }
+        });
+
+        // 加载 CSJ 广告
+        console.log('🔄 开始加载 CSJ 兜底广告:', CSJ_SLOT_ID);
+        await CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID });
+
+        // 等一下看是否加载成功
+        await new Promise(r => setTimeout(r, 2000));
+
+        const csjReady = await CsjAd.isReady();
+        if (!csjReady.ready) {
+          cleanupListeners();
+          console.warn('CSJ 广告加载后未就绪');
+          rejectFallback(new Error('CSJ 广告未就绪'));
+          return;
+        }
+
+        // 显示 CSJ 广告
+        console.log('📺 显示 CSJ 兜底广告');
+        await CsjAd.showRewardVideoAd();
+
+        // 设置超时保护：60 秒内没有任何回调就放弃
+        setTimeout(() => {
+          if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
+            cleanupListeners();
+            rejectFallback(new Error('CSJ 广告超时'));
+          }
+        }, 60000);
+
+      } catch (err: any) {
+        cleanupListeners();
+        console.error('CSJ 兜底流程异常:', err);
+        rejectFallback(err);
+      }
+    });
+  };
+
+  // 串行加载单个广告位
+  const tryLoadAd = async (): Promise<'success' | 'failed' | 'session_expired'> => {
+    const sessionId = currentSessionId;
+    let currentAdSuccess = false; // 当前广告是否成功
+    
+    const checkSession = () => sessionId === currentSessionId;
+    
+    if (!checkSession()) {
+      console.log('会话已过期，停止加载');
+      return 'session_expired';
+    }
+    
+    // 检查是否已尝试所有轮次
+    const maxSlots = config.slotIds.length;
+    if (triedSlots >= maxSlots) {
+      console.log('所有广告位都已尝试');
+      return 'failed';
+    }
+    
+    // 清理之前的监听器
+    cleanupListeners();
+    
+    const selectedSlotId = getNextSlotId();
+    console.log(`尝试加载广告位: ${selectedSlotId}`);
+    
+    return new Promise((resolveLoad) => {
+      let isResolved = false; // 标记当前加载是否已解决
+      
+      const resolveOnce = (result: 'success' | 'failed') => {
+        if (!isResolved) {
+          isResolved = true;
+          resolveLoad(result);
+        }
+      };
+      
+      const onAdLoaded = async () => {
+        if (!checkSession() || currentAdSuccess || isResolved) return;
+
+        console.log('✅ 广告加载成功（竞价获胜），等待视频就绪');
+        if (slotTimeoutId) {
+          clearTimeout(slotTimeoutId);
+          console.log('✅ 清除单层超时定时器');
+        }
+
+        isAdReady.value = true;
+        isAdLoading.value = false;
+
+        // 视频已缓存就绪则直接显示；否则等 onVideoDownloadSuccess 再显示，
+        // 避免此时 show 失败导致跳过当前广告位继续轮询
+        try {
+          const readyStatus = await BaiduAd.isReady();
+          console.log('📊 广告就绪状态:', readyStatus);
+          if (readyStatus.ready) {
+            console.log('✅ 广告已就绪，直接显示');
+            await BaiduAd.showRewardVideoAd();
+            console.log('✅ 广告显示命令已发送');
+          } else {
+            console.log('⏳ 视频尚未下载完成，等待 onVideoDownloadSuccess 后显示');
+            // 视频下载等待超时保护（防止一直卡在等待状态）
+            if (slotTimeoutId) clearTimeout(slotTimeoutId);
+            slotTimeoutId = setTimeout(() => {
+              if (!checkSession() || currentAdSuccess || isResolved) return;
+              console.warn('⏱️ 等待视频下载超时（5000ms），跳过当前广告位');
+              cleanupListeners();
+              resolveOnce('failed');
+            }, 5000);
+          }
+        } catch (error) {
+          console.error('❌ 显示广告失败:', error);
+          lastError.value = '显示广告失败: ' + (error?.message || error);
+          cleanupListeners();
+          resolveOnce('failed');
+        }
+      };
+
+      const onRewardVerify = (result: any) => {
+        if (!checkSession() || currentAdSuccess) return;
+        
+        console.log('========== 广告奖励回调 ==========');
+        console.log('结果:', result);
+        
+        currentAdSuccess = true;
+        if (slotTimeoutId) clearTimeout(slotTimeoutId);
+        
+        let ecpm = result.ecpm || 0;
+        const currentSlotId = config.slotIds[(currentSlotIndex - 1 + config.slotIds.length) % config.slotIds.length];
+
+        if (isBiddingSlot(currentSlotId)) {
+          console.log('竞价位广告，使用模拟 ECPM');
+          const simulatedEcpm = generateSimulatedEcpm(currentSlotId);
+          ecpm = calculateActualEcpm(simulatedEcpm);
+        } else if (ecpm === 0) {
+          console.log('保价位广告 ECPM 为 0，生成模拟 ECPM');
+          const simulatedEcpm = generateSimulatedEcpm(currentSlotId);
+          ecpm = calculateActualEcpm(simulatedEcpm);
+        }
+        
+        isAdLoading.value = false;
+        isAdReady.value = false;
+        
+        console.log('✅ 广告成功，返回 ECPM:', ecpm, '广告位ID:', currentSlotId);
+        cleanupListeners();
+        currentResolve({ ecpm, slotId: currentSlotId });
+        
+        currentResolve = null;
+        currentReject = null;
+        isProcessing = false;
+        resolveOnce('success');
+      };
+      
+      const onAdFailed = (error: any) => {
+        if (!checkSession() || currentAdSuccess || isResolved) return;
+        
+        console.warn('⚠️ 广告加载失败:', error?.error || error);
+        lastError.value = '广告加载失败: ' + (error?.error || error || '未知错误');
+        
+        if (slotTimeoutId) clearTimeout(slotTimeoutId);
+        cleanupListeners();
+        resolveOnce('failed');
+      };
+
+      const onVideoDownloadSuccess = async () => {
+        if (!checkSession() || currentAdSuccess || isResolved) return;
+        
+        console.log('✅ 视频下载成功，准备显示广告');
+        try {
+          if (slotTimeoutId) {
+            clearTimeout(slotTimeoutId);
+            console.log('✅ 清除单层超时定时器');
+          }
+          
+          isAdReady.value = true;
+          isAdLoading.value = false;
+          
+          // 检查广告是否就绪（未过期且缓存成功）
+          console.log('🔍 检查广告就绪状态...');
+          try {
+            const readyStatus = await BaiduAd.isReady();
+            console.log('📊 广告就绪状态:', readyStatus);
+            
+            if (!readyStatus.ready) {
+              console.warn('⚠️ 广告未就绪（可能已过期或未缓存完成）');
+              // 即使isReady返回false，也尝试显示广告，因为广告可能已经加载成功
+              console.log('🔄 尝试强制显示广告...');
+            }
+          } catch (error) {
+            console.warn('⚠️ 检查广告就绪状态失败:', error);
+            // 检查失败时也尝试显示广告
+          }
+          
+          console.log('✅ 广告位加载成功且已就绪，准备播放');
+          await BaiduAd.showRewardVideoAd();
+          console.log('✅ 广告显示命令已发送');
+        } catch (error) {
+          console.error('❌ 显示广告失败:', error);
+          lastError.value = '显示广告失败: ' + (error?.message || error);
+          cleanupListeners();
+          resolveOnce('failed');
+        }
+      };
+
+      const onVideoDownloadFailed = () => {
+        if (!checkSession() || currentAdSuccess || isResolved) return;
+        
+        console.warn('⚠️ 视频下载失败');
+        lastError.value = '视频下载失败，可能是广告填充不足';
+        
+        if (slotTimeoutId) clearTimeout(slotTimeoutId);
+        cleanupListeners();
+        resolveOnce('failed');
+      };
+      
+      const onAdClose = () => {
+        if (!checkSession()) return;
+        
+        console.log('✅ 广告关闭回调');
+        if (slotTimeoutId) clearTimeout(slotTimeoutId);
+        isAdReady.value = false;
+        isAdLoading.value = false;
+        cleanupListeners();
+        
+        // 如果广告未成功（用户跳过或未获得奖励），标记为失败
+        if (!currentAdSuccess) {
+          console.log('广告关闭但未获得奖励，标记为失败');
+          resolveOnce('failed');
+        }
+      };
+      
+      adLoadedListener = onAdLoaded;
+      rewardVerifyListener = onRewardVerify;
+      adFailedListener = onAdFailed;
+      videoDownloadSuccessListener = onVideoDownloadSuccess;
+      videoDownloadFailedListener = onVideoDownloadFailed;
+      adCloseListener = onAdClose;
+      
+      BaiduAd.addListener('onAdLoaded', onAdLoaded);
+      BaiduAd.addListener('onRewardVerify', onRewardVerify);
+      BaiduAd.addListener('onAdFailed', onAdFailed);
+      BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
+      BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
+      BaiduAd.addListener('onAdClose', onAdClose);
+      
+      BaiduAd.loadRewardVideoAd({ adId: selectedSlotId, bidFloor: BID_FLOOR_BY_SLOT[selectedSlotId] || 0 })
+        .then(() => console.log('✅ 广告加载请求已发送'))
+        .catch((err: any) => {
+          console.error('❌ 加载广告请求失败:', err);
+          if (!isResolved) {
+            cleanupListeners();
+            resolveOnce('failed');
+          }
+        });
+      
+      // 单层超时
+      const SLOT_TIMEOUT = 2000;
+      slotTimeoutId = setTimeout(() => {
+        if (!checkSession() || currentAdSuccess || isResolved) return;
+        
+        console.warn(`⏱️ 单层广告加载超时（${SLOT_TIMEOUT}ms）`);
+        cleanupListeners();
+        resolveOnce('failed');
+      }, SLOT_TIMEOUT);
+    });
+  };
+  
+  const showNativeAd = async (resolve: (value: { ecpm: number; slotId: string }) => void, reject: (reason?: any) => void) => {
+    const sessionId = currentSessionId;
+    const checkSession = () => sessionId === currentSessionId;
+    
+    // 前4组并行请求已注释，改为全部串行
+    // // 1. 第一组并行请求
+    // let result = await tryParallelAdGroup(AD_GROUPS.group1);
+    // if (result && checkSession()) {
+    //   isAdLoading.value = false;
+    //   isAdReady.value = false;
+    //   isProcessing = false;
+    //   resolve(result);
+    //   return;
+    // }
+    
+    // // 组间延迟
+    // if (checkSession()) {
+    //   console.log(`等待 ${GROUP_DELAY}ms 后尝试下一组...`);
+    //   await delay(GROUP_DELAY);
+    // }
+    
+    // // 2. 第二组并行请求
+    // result = await tryParallelAdGroup(AD_GROUPS.group2);
+    // if (result && checkSession()) {
+    //   isAdLoading.value = false;
+    //   isAdReady.value = false;
+    //   isProcessing = false;
+    //   resolve(result);
+    //   return;
+    // }
+    
+    // // 组间延迟
+    // if (checkSession()) {
+    //   console.log(`等待 ${GROUP_DELAY}ms 后尝试下一组...`);
+    //   await delay(GROUP_DELAY);
+    // }
+    
+    // // 3. 第三组并行请求
+    // result = await tryParallelAdGroup(AD_GROUPS.group3);
+    // if (result && checkSession()) {
+    //   isAdLoading.value = false;
+    //   isAdReady.value = false;
+    //   isProcessing = false;
+    //   resolve(result);
+    //   return;
+    // }
+    
+    // // 组间延迟
+    // if (checkSession()) {
+    //   console.log(`等待 ${GROUP_DELAY}ms 后尝试下一组...`);
+    //   await delay(GROUP_DELAY);
+    // }
+    
+    // // 4. 第四组并行请求
+    // result = await tryParallelAdGroup(AD_GROUPS.group4);
+    // if (result && checkSession()) {
+    //   isAdLoading.value = false;
+    //   isAdReady.value = false;
+    //   isProcessing = false;
+    //   resolve(result);
+    //   return;
+    // }
+    
+    // // 组间延迟
+    // if (checkSession()) {
+    //   console.log(`等待 ${GROUP_DELAY}ms 后尝试下一组...`);
+    //   await delay(GROUP_DELAY);
+    // }
+    
+    // ========== 两轮全量串行请求 ==========
+    const allSlots = Object.values(AD_GROUPS).flat();
+    const TOTAL_ROUNDS = 2;
+    const ROUND_DELAY = 2000; // 轮间休息 2000ms
+    let result: { ecpm: number; slotId: string } | null = null;
+
+    for (let round = 1; round <= TOTAL_ROUNDS; round++) {
+      const roundSlots = allSlots;
+      console.log(`\n🔄 ====== 看广告第 ${round}/${TOTAL_ROUNDS} 轮开始（${roundSlots.length}个位） ======`);
+      result = await trySerialAdGroup(roundSlots, SLOT_DELAY);
+
+      if (result && checkSession()) {
+        console.log(`🎉 第${round}轮找到广告: ${result.slotId}，ECPM: ${result.ecpm}`);
+        break;
+      }
+
+      if (round < TOTAL_ROUNDS && checkSession()) {
+        console.log(`第${round}轮全部失败，休息${ROUND_DELAY}ms后开始第${round + 1}轮...`);
+        await delay(ROUND_DELAY);
+      }
+    }
+
+    if (result && checkSession()) {
+      isAdLoading.value = false;
+      isAdReady.value = false;
+      isProcessing = false;
+      resolve(result);
+      return;
+    }
+    
+    // 两轮均失败
+    isAdLoading.value = false;
+    isAdReady.value = false;
+    isProcessing = false;
+    showNoAdAvailable(reject);
+  };
+
+  const showH5Ad = (resolve: (value: { ecpm: number; slotId: string }) => void, reject: (reason?: any) => void) => {
+    isAdLoading.value = true;
+
+    try {
+      const selectedSlotId = getNextSlotId();
+      console.log('选择的H5广告位:', selectedSlotId);
+      
+      const rewardVideoAd = window.baidu.mobads.RewardVideoAd({
+        slotId: selectedSlotId,
+        appId: config.appId,
+        onAdLoaded: async () => {
+          console.log('H5 广告加载成功');
+          isAdReady.value = true;
+          isAdLoading.value = false;
+          
+          // 检查广告是否就绪（未过期且缓存成功）
+          console.log('🔍 检查 H5 广告就绪状态...');
+          const isAdReadyToShow = rewardVideoAd.isReady ? rewardVideoAd.isReady() : true;
+          console.log('📊 H5 广告就绪状态:', isAdReadyToShow);
+          
+          if (!isAdReadyToShow) {
+            console.warn('⚠️ H5 广告未就绪（可能已过期或未缓存完成）');
+            isAdReady.value = false;
+            isProcessing = false;
+            showNoAdAvailable(reject);
+            return;
+          }
+          
+          console.log('✅ H5 广告已就绪，准备播放');
+          rewardVideoAd.show();
+        },
+        onAdFailed: (error: any) => {
+          console.error('H5 广告加载失败:', error);
+          isAdReady.value = false;
+          isAdLoading.value = false;
+          isProcessing = false;
+          showNoAdAvailable(reject);
+        },
+        onAdShow: () => console.log('H5 广告开始播放'),
+        onAdClose: () => {
+          console.log('H5 广告关闭');
+          isProcessing = false;
+        },
+        onAdReward: (reward: any) => {
+          console.log('获得 H5 广告奖励:', reward);
+          let ecpm = reward?.ecpm || reward?.amount || 0;
+          
+          if (selectedSlotId === '19188427') {
+            console.log('H5 竞价位广告，使用模拟 ECPM');
+            const simulatedEcpm = generateSimulatedEcpm(selectedSlotId);
+            ecpm = calculateActualEcpm(simulatedEcpm);
+          } else if (ecpm === 0) {
+            console.log('H5 保价位广告 ECPM 为 0，生成模拟 ECPM');
+            const simulatedEcpm = generateSimulatedEcpm(selectedSlotId);
+            ecpm = calculateActualEcpm(simulatedEcpm);
+          }
+          
+          isAdReady.value = false;
+          isProcessing = false;
+          if (ecpm > 0) {
+            resolve({ ecpm, slotId: selectedSlotId });
+          } else {
+            showNoAdAvailable(reject);
+          }
+        },
+        onAdClick: () => console.log('用户点击了 H5 广告')
+      });
+
+      rewardVideoAd.load();
+    } catch (error) {
+      console.error('H5 广告初始化失败:', error);
+      isAdReady.value = false;
+      isAdLoading.value = false;
+      isProcessing = false;
+      showNoAdAvailable(reject);
+    }
+  };
+
+  const showNoAdAvailable = (reject: (reason?: any) => void) => {
+    console.log('⚠️ 所有广告位都已尝试，暂无合适广告');
+    lastError.value = '暂无合适广告匹配，请稍后重试';
+    isAdLoading.value = false;
+    isAdReady.value = false;
+    isProcessing = false;
+    currentResolve = null;
+    currentReject = null;
+    cleanupListeners();
+    reject(new Error('暂无合适广告匹配'));
+  };
+
+  return {
+    isLoaded,
+    isAdSdkReady,
+    isAdLoading,
+    isAdReady,
+    lastError,
+    preloadAd,
+    showRewardVideo: showAd,
+    initializeAdSdk,
+    preloadNextAd,
+    triggerPreloadAfterDelay
+  };
+}
