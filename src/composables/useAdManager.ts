@@ -1278,6 +1278,8 @@ export function useAdManager(config: AdConfig) {
               settleOnce('reject', new Error('CSJ 显示失败'));
             }
           });
+          // 🚀 广告弹出后立即后台预加载百度，利用用户看广告的 30-60 秒窗口
+          try { smartPreload(); } catch {}
         });
         console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onVideoDownloadSuccess 监听器已注册`);
 
