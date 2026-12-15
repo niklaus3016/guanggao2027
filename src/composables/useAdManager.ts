@@ -580,23 +580,8 @@ export function useAdManager(config: AdConfig) {
     return new Promise((resolve) => {
       let isResolved = false;
       
-      const onAdLoaded = async () => {
-        if (isResolved) return;
-        try {
-          // SDK在onAdLoaded时广告可能已缓存完成（isReady=true），无需死等onVideoDownloadSuccess事件
-          const readyStatus = await BaiduAd.isReady();
-          if (readyStatus?.ready && !isResolved) {
-            isResolved = true;
-            console.log(`✅ 串行预加载成功: ${slotId} (onAdLoaded时已就绪)`);
-            cleanupListeners();
-            resolve(true);
-          }
-          // 未就绪则继续等待onVideoDownloadSuccess
-        } catch (e) {
-          // 查询失败则继续等待onVideoDownloadSuccess
-        }
-      };
-
+      // 只认 onVideoDownloadSuccess 作为 ready 信号
+      // onAdLoaded + isReady=true 对竞价位不可靠（竞价后才下载，SDK 可能误报 ready）
       const onVideoDownloadSuccess = () => {
         if (!isResolved) {
           isResolved = true;
@@ -626,7 +611,6 @@ export function useAdManager(config: AdConfig) {
       
       const cleanupListeners = () => {
         try {
-          BaiduAd.removeListener('onAdLoaded', onAdLoaded);
           BaiduAd.removeListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
           BaiduAd.removeListener('onVideoDownloadFailed', onVideoDownloadFailed);
           BaiduAd.removeListener('onAdFailed', onAdFailed);
@@ -635,8 +619,7 @@ export function useAdManager(config: AdConfig) {
         }
       };
 
-      // 注册监听器
-      BaiduAd.addListener('onAdLoaded', onAdLoaded);
+      // 注册监听器（去掉 onAdLoaded 捷径）
       BaiduAd.addListener('onVideoDownloadSuccess', onVideoDownloadSuccess);
       BaiduAd.addListener('onVideoDownloadFailed', onVideoDownloadFailed);
       BaiduAd.addListener('onAdFailed', onAdFailed);
@@ -710,6 +693,7 @@ export function useAdManager(config: AdConfig) {
           };
           console.log(`🎉 预加载成功: ${slotId}`);
           resetBaiduCircuit(); // ← 百度有填充！重置熔断
+          break; // ← 找到一个就停，别让后面覆盖
         }
         
         // 当前广告位返回失败后，等待200ms再询问下一个，给SDK喘息时间

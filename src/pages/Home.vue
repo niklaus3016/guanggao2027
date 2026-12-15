@@ -48,7 +48,7 @@ const isWatching = ref(false);
 const showAllRecords = ref(false);
 
 // 首次进入倒计时（5→0 后按钮才激活）
-const countdown = ref(5);
+const countdown = ref(8);
 let countdownTimer: ReturnType<typeof setInterval> | null = null;
 
 // 福利抽奖次数
