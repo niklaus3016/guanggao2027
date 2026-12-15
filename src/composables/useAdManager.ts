@@ -1334,14 +1334,16 @@ export function useAdManager(config: AdConfig) {
         adCloseListenerHandle = await CsjAd.addListener('onAdClose', () => {
           if (!checkSession()) return;
           if (rewardArrived) return;
+          // 等 10 秒让 GroMore waterfall 的第三方 ADN（优量汇/快手）完成 reward 验证
+          // 穿山甲原生 reward 通常 < 1s，但聚合 ADN 可能 4~8s 才回来
           setTimeout(() => {
             if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
               adClosedWithoutReward = true;
               cleanupListeners();
-              console.warn('CSJ 广告关闭但未收到奖励（中途退出？）');
+              console.warn('CSJ 广告关闭但 10s 内未收到奖励');
               rejectFallback(new Error('CSJ 广告未获得奖励'));
             }
-          }, 3000);
+          }, 10000);
         });
 
         // 加载失败
