@@ -8,54 +8,6 @@ const CSJ_SLOT_ID = '105040969';
 const CSJ_PRELOAD_MIN_INTERVAL = 30_000; // CSJ 预加载防抖：30s 内不重复调 loadRewardVideoAd
 let lastCsjPreloadTime = 0;
 
-// ========== 百度熔断配置 ==========
-const FAIL_THRESHOLD = 3;           // 连续 3 次百度全挂触发熔断
-const COOLDOWN_MS = 5 * 60 * 1000;   // 熔断后 5 分钟冷却
-const LS_FAIL_COUNT = 'baiduFailCount';
-const LS_BYPASS_UNTIL = 'bypassBaiduUntil';
-
-function getBaiduFailCount(): number {
-  try { return parseInt(localStorage.getItem(LS_FAIL_COUNT) || '0', 10); } catch { return 0; }
-}
-function setBaiduFailCount(n: number) {
-  try { localStorage.setItem(LS_FAIL_COUNT, String(n)); } catch {}
-}
-function getBypassBaiduUntil(): number {
-  try { return parseInt(localStorage.getItem(LS_BYPASS_UNTIL) || '0', 10); } catch { return 0; }
-}
-function setBypassBaiduUntil(ts: number) {
-  try { localStorage.setItem(LS_BYPASS_UNTIL, String(ts)); } catch {}
-}
-function resetBaiduCircuit() {
-  setBaiduFailCount(0);
-  setBypassBaiduUntil(0);
-  console.log('🔄 百度熔断已重置（恢复百度优先）');
-}
-function incrBaiduFail(): boolean {
-  const count = getBaiduFailCount() + 1;
-  setBaiduFailCount(count);
-  console.log(`⚠️ 百度连续失败 ${count}/${FAIL_THRESHOLD} 次`);
-  if (count >= FAIL_THRESHOLD) {
-    const until = Date.now() + COOLDOWN_MS;
-    setBypassBaiduUntil(until);
-    const remainMin = COOLDOWN_MS / 60000;
-    console.log(`🔴 触发百度熔断！${remainMin} 分钟内跳过百度，直接 CSJ`);
-    return true; // 表示刚触发了熔断
-  }
-  return false;
-}
-function isBaiduBypassed(): boolean {
-  const until = getBypassBaiduUntil();
-  if (until === 0) return false;
-  if (Date.now() > until) {
-    // 冷却到期，自动清除
-    setBypassBaiduUntil(0);
-    setBaiduFailCount(0);
-    return false;
-  }
-  return true;
-}
-
 /**
  * CSJ 后台预加载（30s 防抖）
  * 走 GroMore 原生 preload API，不是 loadRewardVideoAd（正式请求）
@@ -692,7 +644,6 @@ export function useAdManager(config: AdConfig) {
             loadedAt: Date.now()
           };
           console.log(`🎉 预加载成功: ${slotId}`);
-          resetBaiduCircuit(); // ← 百度有填充！重置熔断
           break; // ← 找到一个就停，别让后面覆盖
         }
         
@@ -705,12 +656,7 @@ export function useAdManager(config: AdConfig) {
       isPreloading = false;
       preloadingPromise = null;
       const totalTime = ((Date.now() - totalStartTime) / 1000).toFixed(1);
-      if (preloadedAd) {
-        console.log(`📋 预加载任务全部结束，成功: ${preloadedAd.slotId}，总耗时${totalTime}秒`);
-      } else {
-        console.log(`📋 预加载任务全部结束，未找到广告，总耗时${totalTime}秒`);
-        incrBaiduFail(); // ← 后台预加载全挂也算一次失败，触发熔断
-      }
+      console.log(`📋 预加载任务全部结束，${preloadedAd ? `成功: ${preloadedAd.slotId}` : '未找到广告'}，总耗时${totalTime}秒`);
     })();
     
     return preloadingPromise;
@@ -1122,30 +1068,6 @@ export function useAdManager(config: AdConfig) {
         return;
       }
 
-      // ========== 熔断检查：百度连续失败 3 次 → 冷却期内直接走 CSJ ==========
-      if (isBaiduBypassed()) {
-        const until = getBypassBaiduUntil();
-        const remainMin = Math.max(0, Math.round((until - Date.now()) / 6000) / 10);
-        console.log(`🔴 百度熔断中（剩余约 ${remainMin} 分钟），直接 CSJ 兜底`);
-        isProcessing = true;
-        try {
-          const csjResult = await tryCsjFallback();
-          // CSJ 成功，后台悄悄预加载百度（如果百度恢复了，smartPreload 成功会自动 reset 熔断）
-          smartPreload();
-          // CSJ 成功后也预热下一次 CSJ
-          triggerCsjPreload('CSJ兜底成功后');
-          isProcessing = false;
-          resolve(csjResult);
-          return;
-        } catch (e) {
-          isProcessing = false;
-          reject(e);
-          return;
-        }
-      }
-
-      // 红包触发逻辑已移到广告成功后
-      
       isProcessing = true;
       resetAdState();
       currentResolve = resolve;
@@ -1167,7 +1089,6 @@ export function useAdManager(config: AdConfig) {
           return;
         } catch (error) {
           console.log('预加载广告显示失败（原生桥问题），直接 CSJ 兜底');
-          incrBaiduFail(); // 百度广告 show 失败也算一次
           // fall through 到下面直接 CSJ
         }
       }
@@ -1191,8 +1112,7 @@ export function useAdManager(config: AdConfig) {
           }
         } else {
           // ← 新增：preloadNextAd 刚跑完但全挂了！不要再跑第二轮！
-          console.log('❌ 预加载已跑完但全部失败，跳过第二轮百度，直接 CSJ');
-          incrBaiduFail();
+          console.log('❌ 预加载已跑完但全部失败，直接 CSJ');
           try {
             const csjResult = await tryCsjFallback();
             isProcessing = false;
@@ -1215,8 +1135,6 @@ export function useAdManager(config: AdConfig) {
       //   2. smartPreload() → preloadNextAd()（每次看完广告/CSJ成功后）
       // showAd 内如果没拿到 preloadedAd，直接进 CSJ，不在用户点击敏感路径上跑百度
       console.log('❌ 无可用的百度预加载广告，直接 CSJ 兜底...');
-      // incrBaiduFail 一般已由 preloadNextAd 全挂时调过，这里再补一次也无妨（幂等）
-      incrBaiduFail();
       try {
         const csjResult = await tryCsjFallback();
         isProcessing = false;
