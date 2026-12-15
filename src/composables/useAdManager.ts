@@ -705,7 +705,12 @@ export function useAdManager(config: AdConfig) {
       isPreloading = false;
       preloadingPromise = null;
       const totalTime = ((Date.now() - totalStartTime) / 1000).toFixed(1);
-      console.log(`📋 预加载任务全部结束，${preloadedAd ? '成功' : '未找到广告'}，总耗时${totalTime}秒`);
+      if (preloadedAd) {
+        console.log(`📋 预加载任务全部结束，成功: ${preloadedAd.slotId}，总耗时${totalTime}秒`);
+      } else {
+        console.log(`📋 预加载任务全部结束，未找到广告，总耗时${totalTime}秒`);
+        incrBaiduFail(); // ← 后台预加载全挂也算一次失败，触发熔断
+      }
     })();
     
     return preloadingPromise;
@@ -1161,8 +1166,9 @@ export function useAdManager(config: AdConfig) {
           smartPreload();
           return;
         } catch (error) {
-          console.log('预加载广告显示失败，开始新的预加载');
-          // 继续预加载流程
+          console.log('预加载广告显示失败（原生桥问题），直接 CSJ 兜底');
+          incrBaiduFail(); // 百度广告 show 失败也算一次
+          // fall through 到下面直接 CSJ
         }
       }
       
@@ -1177,63 +1183,52 @@ export function useAdManager(config: AdConfig) {
           try {
             await showPreloadedAd(resolve, reject);
             isProcessing = false;
-            // 等待预加载后使用成功，智能触发预加载为下次做准备
             console.log('📋 等待预加载后使用成功，智能触发预加载');
             smartPreload();
             return;
           } catch (error) {
-            console.log('预加载广告显示失败');
+            console.log('预加载广告显示失败，尝试 CSJ 兜底');
           }
-        }
-      }
-      
-      // 没有预加载的广告，也没有正在进行的预加载，开始新的预加载
-      console.log('🔄 没有预加载的广告，开始预加载...');
-      await preloadNextAd();
-      
-      // 预加载完成后，检查是否有预加载的广告
-      if (preloadedAd && preloadedAd.isReady) {
-        console.log('🚀 预加载成功，准备使用');
-        try {
-          await showPreloadedAd(resolve, reject);
-          isProcessing = false;
-          // 使用预加载成功，智能触发预加载为下次做准备
-          console.log('📋 预加载广告使用成功，智能触发预加载');
-          smartPreload();
-          return;
-        } catch (error) {
-          console.log('预加载广告显示失败，尝试 CSJ 兜底...');
-          incrBaiduFail(); // ← 百度这次也算一次失败
+        } else {
+          // ← 新增：preloadNextAd 刚跑完但全挂了！不要再跑第二轮！
+          console.log('❌ 预加载已跑完但全部失败，跳过第二轮百度，直接 CSJ');
+          incrBaiduFail();
           try {
             const csjResult = await tryCsjFallback();
             isProcessing = false;
             resolve(csjResult);
             smartPreload();
+            triggerCsjPreload('CSJ兜底成功后');
             return;
           } catch (csjError) {
-            console.log('CSJ 兜底也失败:', csjError);
+            console.log('❌ CSJ 兜底也失败:', csjError);
             isProcessing = false;
             reject(new Error('暂无合适广告'));
             return;
           }
         }
-      } else {
-        console.log('❌ 百度一轮预加载全失败，直接 CSJ 兜底...');
-        incrBaiduFail(); // ← 百度一轮全挂，计一次失败
-        
-        try {
-          console.log('🔄 尝试 CSJ 兜底...');
-          const csjResult = await tryCsjFallback();
-          isProcessing = false;
-          resolve(csjResult);
-          smartPreload();
-          return;
-        } catch (csjError) {
-          console.log('❌ CSJ 兜底也失败:', csjError);
-          isProcessing = false;
-          reject(new Error('暂无合适广告'));
-          return;
-        }
+      }
+      
+      // ========== showAd 不主动跑百度预加载，百度全靠后台 ==========
+      // 百度只在两个后台入口跑：
+      //   1. 冷启动倒计时归零 → preloadNextAd()
+      //   2. smartPreload() → preloadNextAd()（每次看完广告/CSJ成功后）
+      // showAd 内如果没拿到 preloadedAd，直接进 CSJ，不在用户点击敏感路径上跑百度
+      console.log('❌ 无可用的百度预加载广告，直接 CSJ 兜底...');
+      // incrBaiduFail 一般已由 preloadNextAd 全挂时调过，这里再补一次也无妨（幂等）
+      incrBaiduFail();
+      try {
+        const csjResult = await tryCsjFallback();
+        isProcessing = false;
+        resolve(csjResult);
+        smartPreload();
+        triggerCsjPreload('CSJ兜底成功后');
+        return;
+      } catch (csjError) {
+        console.log('❌ CSJ 兜底也失败:', csjError);
+        isProcessing = false;
+        reject(new Error('暂无合适广告'));
+        return;
       }
     });
   };
