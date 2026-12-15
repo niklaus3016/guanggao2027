@@ -1230,8 +1230,8 @@ const deviceRating = computed(() => {
   if (todayRecordCount.value === 0) return '-';
   const avg = averageGoldPerAd.value;
   if (typeof avg === 'number') {
-    if (avg > 80) return '优秀';
-    if (avg >= 40) return '正常';
+    if (avg > 60) return '优秀';
+    if (avg >= 30) return '正常';
     return '较低';
   }
   return '-';
