@@ -4,7 +4,7 @@ import CsjAd from '../plugins/CsjAdPlugin';
 import { sendRedPacket, recordAdView, getPoolStatus, getUserTickets } from '../api/apiService';
 
 // CSJ 兜底广告位（GroMore 聚合位）
-const CSJ_SLOT_ID = '104883519';
+const CSJ_SLOT_ID = '105040969';
 const CSJ_PRELOAD_MIN_INTERVAL = 30_000; // CSJ 预加载防抖：30s 内不重复调 loadRewardVideoAd
 let lastCsjPreloadTime = 0;
 
@@ -126,21 +126,33 @@ export function useAdManager(config: AdConfig) {
   let isPreloading = false; // 是否正在预加载
   let preloadingPromise: Promise<void> | null = null; // 预加载Promise，用于等待预加载完成
   
-  // 广告位分组配置（轻序计分 1214批次 6位，全保价）
+  // 广告位分组配置（问月塔罗 1215批次 14位，13保价+1竞价）
   const AD_GROUPS = {
     group1: [
-      '21037873', // 保价800
-      '21037883', // 保价600
+      '20354590', // 保价1220
+      '20354591', // 保价920
+      '20354592', // 保价720
     ],
     group2: [
-      '21037887', // 保价400
-      '21037889', // 保价200
+      '20344870', // 保价500
+      '20340671', // 保价300
+      '20354631', // 保价250
     ],
     group3: [
-      '21037892', // 保价100
-      '21037896', // 保价20
+      '20766922', // 保价180
+      '20340713', // 保价150
+      '20340724', // 保价120
     ],
-  }; // 共6个广告位（轻序计分1214批次，全保价）
+    group4: [
+      '20766923', // 保价100
+      '20340729', // 保价80
+      '20340737', // 保价50
+    ],
+    group5: [
+      '20354604', // 竞价 setfloor 2000
+      '20344926', // 保价30
+    ],
+  }; // 共14个广告位（问月塔罗1215批次，13保价+1竞价）
   
   // 并行请求超时时间（毫秒）
   const PARALLEL_TIMEOUT = 2000;
@@ -245,12 +257,20 @@ export function useAdManager(config: AdConfig) {
 
   const generateSimulatedEcpm = (slotId: string): number => {
     const ecpmRanges: { [key: string]: [number, number] } = {
-      '21037873': [640, 800],   // 保价800
-      '21037883': [480, 600],   // 保价600
-      '21037887': [320, 400],   // 保价400
-      '21037889': [180, 200],   // 保价200
-      '21037892': [90, 100],    // 保价100
-      '21037896': [10, 20],     // 保价20
+      '20354590': [976, 1220],  // 保价1220
+      '20354591': [736, 920],   // 保价920
+      '20354592': [576, 720],   // 保价720
+      '20344870': [400, 500],   // 保价500
+      '20340671': [240, 300],   // 保价300
+      '20354631': [200, 250],   // 保价250
+      '20766922': [162, 180],   // 保价180
+      '20340713': [135, 150],   // 保价150
+      '20340724': [108, 120],   // 保价120
+      '20766923': [90, 100],    // 保价100
+      '20340729': [72, 80],     // 保价80
+      '20340737': [40, 50],     // 保价50
+      '20354604': [26, 30],     // 竞价 setfloor 2000
+      '20344926': [26, 30],     // 保价30
     };
 
     const range = ecpmRanges[slotId];
@@ -259,12 +279,14 @@ export function useAdManager(config: AdConfig) {
   };
 
   const isBiddingSlot = (slotId: string): boolean => {
-    const biddingSlots: string[] = []; // 当前批次无竞价广告位
+    const biddingSlots: string[] = ['20354604']; // 竞价 setfloor 2000
     return biddingSlots.includes(slotId);
   };
 
   // 竞价广告位底价配置（单位：分，load 前通过 setBidFloor 传给原生SDK）
-  const BID_FLOOR_BY_SLOT: { [key: string]: number } = {};
+  const BID_FLOOR_BY_SLOT: { [key: string]: number } = {
+    '20354604': 2000, // 竞价位 setfloor 2000
+  };
 
   // 并行请求广告组
   const tryParallelAdGroup = async (slotIds: string[]): Promise<{ ecpm: number; slotId: string } | null> => {

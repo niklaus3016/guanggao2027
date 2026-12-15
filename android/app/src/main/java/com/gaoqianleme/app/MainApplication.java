@@ -1,4 +1,4 @@
-package com.qingxujifen.app;
+package com.wenyuetaluo.app;
 
 import android.app.ActivityManager;
 import android.app.Application;
@@ -29,8 +29,8 @@ import java.io.InputStreamReader;
 public class MainApplication extends Application {
 
     private static final String TAG = "MainApplication";
-    private static final String APP_ID = "bb3717c3";       // 百度
-    private static final String CSJ_APP_ID = "5858423";      // 穿山甲
+    private static final String APP_ID = "b3fa22f6";       // 百度
+    private static final String CSJ_APP_ID = "5948276";      // 穿山甲
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -48,7 +48,7 @@ public class MainApplication extends Application {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             String processName = getProcessName(this);
             // 非主进程（包名）时设置 suffix，主进程保持默认
-            if (!"com.qingxujifen.app".equals(processName)) {
+            if (!"com.wenyuetaluo.app".equals(processName)) {
                 WebView.setDataDirectorySuffix(processName);
             }
         }
@@ -60,7 +60,7 @@ public class MainApplication extends Application {
         Log.d(TAG, "========================================");
 
         // 仅主进程初始化 SDK（避免激励视频等子进程重复初始化）
-        if (getProcessName(this).startsWith("com.qingxujifen.app")) {
+        if (getProcessName(this).startsWith("com.wenyuetaluo.app")) {
             initBaiduAdSDK();
             initCsjAdSdk();
         }
@@ -80,7 +80,7 @@ public class MainApplication extends Application {
             Log.d(TAG, "开始初始化百度广告SDK，App ID: " + APP_ID);
 
             final BDAdConfig bdAdConfig = new BDAdConfig.Builder()
-                    .setAppName("轻序计分")
+                    .setAppName("问月塔罗")
                     .setAppsid(APP_ID)
                     .setBDAdInitListener(new BDAdConfig.BDAdInitListener() {
                         @Override
@@ -141,7 +141,7 @@ public class MainApplication extends Application {
 
             TTAdConfig.Builder configBuilder = new TTAdConfig.Builder()
                     .appId(CSJ_APP_ID)
-                    .appName("轻序计分")
+                    .appName("问月塔罗")
                     .allowShowNotify(true)
                     .debug(false)
                     .supportMultiProcess(false)
@@ -183,7 +183,7 @@ public class MainApplication extends Application {
 
     private JSONObject loadLocalConfig() {
         try {
-            InputStream is = getAssets().open("site_config_5858423.json");
+            InputStream is = getAssets().open("site_config_5948276.json");
             BufferedReader reader = new BufferedReader(new InputStreamReader(is));
             StringBuilder sb = new StringBuilder();
             String line;

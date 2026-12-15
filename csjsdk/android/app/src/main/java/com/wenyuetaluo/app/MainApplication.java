@@ -1,4 +1,4 @@
-package com.qingxujifen.app;
+package com.wenyuetaluo.app;
 
 import android.app.Application;
 import android.content.Context;
@@ -18,7 +18,7 @@ import java.io.InputStreamReader;
 public class MainApplication extends Application {
 
     private static final String TAG = "MainApplication";
-    private static final String APP_ID = "5858423";
+    private static final String APP_ID = "5948276";
 
     @Override
     protected void attachBaseContext(Context base) {
@@ -39,7 +39,7 @@ public class MainApplication extends Application {
         
         TTAdConfig.Builder configBuilder = new TTAdConfig.Builder()
                 .appId(APP_ID)
-                .appName("轻序计分")
+                .appName("问月塔罗")
                 .allowShowNotify(true)
                 .debug(false)
                 .supportMultiProcess(false)
@@ -78,7 +78,7 @@ public class MainApplication extends Application {
     
     private JSONObject loadLocalConfig() {
         try {
-            InputStream is = getAssets().open("site_config_5858423.json");
+            InputStream is = getAssets().open("site_config_5948276.json");
             BufferedReader reader = new BufferedReader(new InputStreamReader(is));
             StringBuilder sb = new StringBuilder();
             String line;

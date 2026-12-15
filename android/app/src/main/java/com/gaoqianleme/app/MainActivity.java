@@ -1,4 +1,4 @@
-package com.qingxujifen.app;
+package com.wenyuetaluo.app;
 
 import android.os.Bundle;
 import android.webkit.WebSettings;

@@ -542,9 +542,9 @@ const loadWithdrawStatus = async () => {
 };
 
 const adConfig = {
-  appId: '5858423',
+  appId: '5948276',
   slotIds: [
-    '104883519'   // 保价1500
+    '105040969'   // 保价1500
   ], // 按优先级从高到低排列
 };
 

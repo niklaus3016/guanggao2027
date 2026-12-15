@@ -1257,8 +1257,8 @@ const averageGoldColor = computed(() => {
   const avg = averageGoldPerAd.value;
   if (avg === '-') return 'text-white/70 font-semibold';
   if (typeof avg === 'number') {
-    if (avg > 80) return 'text-emerald-400';
-    if (avg >= 40) return 'text-amber-400';
+    if (avg > 60) return 'text-emerald-400';
+    if (avg >= 30) return 'text-amber-400';
     return 'text-red-400';
   }
   return 'text-white/70 font-semibold';
@@ -2203,7 +2203,7 @@ const submitWithdraw = async () => {
 
 
         <p class="mt-4 text-[10px] text-white/80 font-semibold uppercase tracking-[0.3em]">
-          {{ countdown > 0 ? `广告加载中 · ${countdown}s` : isWatching ? '正在为您匹配优质广告资源' : deviceStatus.isLimited ? '设备已被限制' : '广告激励已就绪' }}
+          {{ countdown > 0 ? `广告准备中 · ${countdown}s` : isWatching ? '正在为您匹配优质广告资源' : deviceStatus.isLimited ? '设备已被限制' : '广告激励已就绪' }}
         </p>
         
         <!-- 设备限制提示 -->
@@ -2569,7 +2569,14 @@ const submitWithdraw = async () => {
                     </div>
                     <div class="px-6 py-3 flex items-center justify-between">
                       <span class="text-xs text-white uppercase font-bold">平均金币</span>
-                      <span class="text-xs font-bold text-emerald-400">{{ Number(monthlyTopUser.avgCoins).toFixed(2) }}</span>
+                      <span 
+                        class="text-xs font-bold"
+                        :class="[
+                          Number(monthlyTopUser.avgCoins) > 60 ? 'text-emerald-400' :
+                          Number(monthlyTopUser.avgCoins) >= 30 ? 'text-amber-400' :
+                          'text-red-400'
+                        ]"
+                      >{{ Number(monthlyTopUser.avgCoins).toFixed(2) }}</span>
                     </div>
                   </div>
                 </div>
@@ -2633,8 +2640,8 @@ const submitWithdraw = async () => {
                               <span 
                                 class="text-[10px] font-bold tabular-nums" 
                                 :class="[
-                                  Number(user.avgCoins) > 100 ? 'text-emerald-400/80' :
-                                  Number(user.avgCoins) >= 50 ? 'text-amber-400/80' :
+                                  Number(user.avgCoins) > 60 ? 'text-emerald-400/80' :
+                                  Number(user.avgCoins) >= 30 ? 'text-amber-400/80' :
                                   'text-red-400/80'
                                 ]"
                               >{{ Number(user.avgCoins).toFixed(2) }}</span>

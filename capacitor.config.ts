@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.qingxujifen.app',
-  appName: '轻序计分',
+  appId: 'com.wenyuetaluo.app',
+  appName: '问月塔罗',
   webDir: 'dist'
 };
 
