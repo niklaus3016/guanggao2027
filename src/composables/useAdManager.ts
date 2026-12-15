@@ -1243,37 +1243,58 @@ export function useAdManager(config: AdConfig) {
   // 这里 loadRewardVideoAd 如果缓存已就绪，原生层会立即回调 onVideoDownloadSuccess → 秒 show
   const tryCsjFallback = (): Promise<{ ecpm: number; slotId: string }> => {
     return new Promise(async (resolveFallback, rejectFallback) => {
+      const t0 = Date.now();
       const sessionId = currentSessionId;
       const checkSession = () => sessionId === currentSessionId;
+      let alreadySettled = false;
       let rewardArrived = false;
       let adClosedWithoutReward = false;
+
+      // 统一的 settle 守卫：绝对只 settle 一次
+      const settleOnce = (action: 'resolve' | 'reject', value: any) => {
+        const dt = Date.now() - t0;
+        if (alreadySettled) {
+          const tag = action === 'resolve' ? '🔁 重复 resolve 被拦截' : '🔁 重复 reject 被拦截';
+          if (action === 'resolve' && !rewardArrived && value) {
+            console.warn(`⚠️ [CSJ-TRY t=${dt}ms] ${tag} — rewardVerify 迟到到达！Promise 已 settle，但 SDK 确认有奖励`, value);
+          } else {
+            console.warn(`🔁 [CSJ-TRY t=${dt}ms] ${tag} — alreadySettled=true, 已忽略`);
+          }
+          return;
+        }
+        alreadySettled = true;
+        if (action === 'resolve') {
+          console.log(`✅ [CSJ-TRY t=${dt}ms] settleOnce('resolve') — ecpm=${value?.ecpm}, slotId=${value?.slotId}, platform=${value?.platform}`);
+          resolveFallback(value);
+        } else {
+          console.log(`❌ [CSJ-TRY t=${dt}ms] settleOnce('reject') — ${value}`);
+          rejectFallback(value);
+        }
+      };
 
       const isCsjNativeApp = () => {
         try {
           return typeof window !== 'undefined' &&
                  (window as any).Capacitor?.getPlatform() === 'android' &&
                  typeof CsjAd !== 'undefined' && CsjAd && typeof (CsjAd as any).loadRewardVideoAd === 'function';
-        } catch {
-          return false;
-        }
+        } catch { return false; }
       };
 
-      // Web 环境不支持 CSJ
       if (!isCsjNativeApp()) {
-        rejectFallback(new Error('非原生环境，CSJ 不可用'));
+        settleOnce('reject', new Error('非原生环境，CSJ 不可用'));
         return;
       }
 
       try {
-        // 检查 CSJ SDK 是否就绪
         const sdkReady = await CsjAd.isSdkReady();
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] SDK就绪检查: ready=${sdkReady?.ready}`);
         if (!sdkReady.ready) {
           console.warn('CSJ SDK 未就绪');
-          rejectFallback(new Error('CSJ SDK 未就绪'));
+          settleOnce('reject', new Error('CSJ SDK 未就绪'));
           return;
         }
       } catch (e) {
-        console.warn('检查 CSJ SDK 状态失败:', e);
+        console.warn(`[CSJ-TRY t=${Date.now()-t0}ms] SDK就绪检查异常:`, e);
       }
 
       let rewardListenerHandle: any = null;
@@ -1288,98 +1309,130 @@ export function useAdManager(config: AdConfig) {
         try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
         try { videoDownloadHandle && videoDownloadHandle.remove && videoDownloadHandle.remove(); } catch {}
         try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
+        console.log(`🧹 [CSJ-TRY t=${Date.now()-t0}ms] cleanupListeners() — 全部 listener 已 remove`);
       };
 
-      // CSJ 兜底：成功后再预热一次，为用户下一次兜底做准备
+      const cleanupExceptReward = () => {
+        try { adCloseListenerHandle && adCloseListenerHandle.remove && adCloseListenerHandle.remove(); } catch {}
+        try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
+        try { videoDownloadHandle && videoDownloadHandle.remove && videoDownloadHandle.remove(); } catch {}
+        try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
+        console.log(`🧹 [CSJ-TRY t=${Date.now()-t0}ms] cleanupExceptReward() — rewardVerify listener 保留中`);
+      };
+
       const preloadNext = () => {
         try { triggerCsjPreload('CSJ成功后'); } catch {}
       };
 
       try {
-        // 奖励到达 → resolve
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] 开始注册监听器... sessionId=${sessionId}`);
+
         rewardListenerHandle = await CsjAd.addListener('onRewardVerify', (result: any) => {
-          if (!checkSession()) return;
+          const dt = Date.now() - t0;
+          if (!checkSession()) {
+            console.log(`⏭️ [CSJ-TRY t=${dt}ms] onRewardVerify 但 session 已过期（期望 ${sessionId}，当前 ${currentSessionId}），跳过`);
+            return;
+          }
+          if (rewardArrived) {
+            console.log(`⏭️ [CSJ-TRY t=${dt}ms] onRewardVerify 但 rewardArrived 已是 true（重复触发），跳过`);
+            return;
+          }
           rewardArrived = true;
-          cleanupListeners();
-          preloadNext(); // 预热下一次
+          cleanupListeners(); // 真正拿到奖励了，全部清理
+          preloadNext();
 
           const ecpm = result?.ecpm || 0;
-          const rewardValid = result?.rewardVerify !== false; // 缺省算 true，只有显式 false 才判无效
+          const rewardValid = result?.rewardVerify !== false;
 
-          console.log(`✅ CSJ 广告奖励到达，rewardVerify=${rewardValid}，真实 eCPM: ${ecpm}`);
-
-          // 兜底位可能返回 ecpm=0 或 rewardVerify=false，标记 noReward 让上层跳过发奖接口
-          resolveFallback({
+          console.log(`🎁 [CSJ-TRY t=${dt}ms] onRewardVerify 触发! result=`, { ...result, ecpm, rewardValid });
+          settleOnce('resolve', {
             ecpm,
             slotId: result?.slotId || CSJ_SLOT_ID,
             platform: 'csj' as const,
             noReward: !rewardValid || ecpm <= 0,
           });
         });
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onRewardVerify 监听器已注册`);
 
-        // 视频缓存就绪 → 立即 show（如果冷启动预加载已成功，这个事件几乎秒触发）
         videoDownloadHandle = await CsjAd.addListener('onVideoDownloadSuccess', () => {
+          const dt = Date.now() - t0;
           if (!checkSession()) return;
-          console.log('📺 CSJ 视频已就绪，立即显示');
+          console.log(`📺 [CSJ-TRY t=${dt}ms] onVideoDownloadSuccess → showRewardVideoAd()`);
           CsjAd.showRewardVideoAd().catch(e => {
-            console.error('CSJ showRewardVideoAd 失败:', e);
+            console.error(`❌ [CSJ-TRY t=${Date.now()-t0}ms] showRewardVideoAd 失败:`, e);
             if (!rewardArrived) {
-              cleanupListeners();
-              rejectFallback(new Error('CSJ 显示失败'));
+              cleanupExceptReward();
+              settleOnce('reject', new Error('CSJ 显示失败'));
             }
           });
         });
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onVideoDownloadSuccess 监听器已注册`);
 
-        // 广告关闭但无奖励 → 中途退出
         adCloseListenerHandle = await CsjAd.addListener('onAdClose', () => {
+          const dt = Date.now() - t0;
           if (!checkSession()) return;
-          if (rewardArrived) return;
-          // 等 10 秒让 GroMore waterfall 的第三方 ADN（优量汇/快手）完成 reward 验证
-          // 穿山甲原生 reward 通常 < 1s，但聚合 ADN 可能 4~8s 才回来
+          if (rewardArrived) {
+            console.log(`⏭️ [CSJ-TRY t=${dt}ms] onAdClose 但 rewardArrived=true（正常关闭），不再等 reward`);
+            return;
+          }
+          console.log(`🚪 [CSJ-TRY t=${dt}ms] onAdClose 触发，reward 还没到，启动 10s 等待...`);
           setTimeout(() => {
-            if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
+            const dt2 = Date.now() - t0;
+            console.log(`⏳ [CSJ-TRY t=${dt2}ms] onAdClose 10s 定时器触发，检查: rewardArrived=${rewardArrived}, adClosedWithoutReward=${adClosedWithoutReward}, alreadySettled=${alreadySettled}, sessionOk=${checkSession()}`);
+            if (!rewardArrived && !adClosedWithoutReward && checkSession() && !alreadySettled) {
               adClosedWithoutReward = true;
-              cleanupListeners();
-              console.warn('CSJ 广告关闭但 10s 内未收到奖励');
-              rejectFallback(new Error('CSJ 广告未获得奖励'));
+              cleanupExceptReward();
+              console.warn(`❌ [CSJ-TRY t=${dt2}ms] 10s 内未收到 reward → reject`);
+              settleOnce('reject', new Error('CSJ 广告未获得奖励'));
+            } else {
+              console.log(`✅ [CSJ-TRY t=${dt2}ms] 10s 定时器放弃（条件不满足，可能已 settle 或 reward 已到）`);
             }
           }, 10000);
         });
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onAdClose 监听器已注册`);
 
-        // 加载失败
         adFailedListenerHandle = await CsjAd.addListener('onAdFailed', (err: any) => {
+          const dt = Date.now() - t0;
           if (!checkSession()) return;
           cleanupListeners();
-          console.error('CSJ 广告加载失败:', err);
-          rejectFallback(new Error('CSJ 加载失败: ' + (err?.error || err?.code || 'unknown')));
+          console.error(`❌ [CSJ-TRY t=${dt}ms] onAdFailed 触发:`, err);
+          settleOnce('reject', new Error('CSJ 加载失败: ' + (err?.error || err?.code || 'unknown')));
         });
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onAdFailed 监听器已注册`);
 
-        // 调试日志
         debugLogHandle = await CsjAd.addListener('onCsjDebugLog', (data: any) => {
+          const dt = Date.now() - t0;
           if (data?.tag === 'ECPM' || data?.tag === 'REWARD' || data?.tag === 'ERROR') {
-            console.log(`[CSJ-DEBUG ${data.tag}] ${data.message}`);
+            console.log(`🔎 [CSJ-TRY t=${dt}ms] [${data.tag}] ${data.message}`);
+          } else {
+            console.log(`🔎 [CSJ-TRY t=${dt}ms] [${data?.tag}] ${data?.message}`);
           }
         });
+        console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onCsjDebugLog 监听器已注册`);
 
-        // 触发 load（如果冷启动预缓存已就绪，原生层会立即触发 onVideoDownloadSuccess → 秒 show）
-        console.log('🔄 触发 CSJ 兜底广告:', CSJ_SLOT_ID);
+        console.log(`\n🟢 [CSJ-TRY t=${Date.now()-t0}ms] 全部监听器注册完成，触发 loadRewardVideoAd(${CSJ_SLOT_ID})`);
         CsjAd.loadRewardVideoAd({ adId: CSJ_SLOT_ID }).catch((err: any) => {
-          console.warn('CSJ loadRewardVideoAd 回调异常（事件监听器会处理）:', err);
+          console.warn(`⚠️ [CSJ-TRY t=${Date.now()-t0}ms] loadRewardVideoAd 异常（等事件回调处理）:`, err);
         });
 
-        // 60s 超时兜底（防止任何事件都没回调）
+        // 120s 超时兜底
         setTimeout(() => {
-          if (!rewardArrived && !adClosedWithoutReward && checkSession()) {
-            cleanupListeners();
-            if (!rewardArrived) preloadNext();
-            rejectFallback(new Error('CSJ 广告超时'));
+          const dt = Date.now() - t0;
+          console.log(`⏰ [CSJ-TRY t=${dt}ms] 120s 超时定时器触发，检查: rewardArrived=${rewardArrived}, adClosedWithoutReward=${adClosedWithoutReward}, alreadySettled=${alreadySettled}, sessionOk=${checkSession()}`);
+          if (!rewardArrived && !adClosedWithoutReward && checkSession() && !alreadySettled) {
+            cleanupExceptReward();
+            console.warn(`❌ [CSJ-TRY t=${dt}ms] 120s 内什么都没发生 → reject，rewardVerify listener 保留等待迟到回调`);
+            settleOnce('reject', new Error('CSJ 广告超时'));
+          } else {
+            console.log(`✅ [CSJ-TRY t=${dt}ms] 120s 超时放弃（reward已到 / 已关闭 / 已 settle / session过期）`);
           }
-        }, 60000);
+        }, 120000);
+        console.log(`[CSJ-TRY] 120s 超时定时器已启动`);
 
       } catch (err: any) {
         cleanupListeners();
-        console.error('CSJ 兜底流程异常:', err);
-        rejectFallback(err);
+        console.error(`💥 [CSJ-TRY t=${Date.now()-t0}ms] 流程异常:`, err);
+        settleOnce('reject', err);
       }
     });
   };
