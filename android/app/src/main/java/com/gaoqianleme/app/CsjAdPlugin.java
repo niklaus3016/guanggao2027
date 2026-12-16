@@ -547,6 +547,42 @@ public class CsjAdPlugin extends Plugin {
                 sb.append("  [").append(i + 1).append("] ");
                 dumpLevelInfo(sb, level);
                 sb.append("\n");
+                // 兜底 dump：把 level 对象所有 getter + 所有字段全打出来
+                try {
+                    sb.append("     ↳ level对象方法: ");
+                    for (java.lang.reflect.Method m : level.getClass().getDeclaredMethods()) {
+                        if (m.getParameterTypes().length == 0) {
+                            sb.append(m.getName()).append("(");
+                            Class<?>[] pts = m.getParameterTypes();
+                            for (int j = 0; j < pts.length; j++) {
+                                if (j > 0) sb.append(", ");
+                                sb.append(pts[j].getSimpleName());
+                            }
+                            sb.append(")=");
+                            try {
+                                Object val = m.invoke(level);
+                                sb.append(val);
+                            } catch (Exception e) {
+                                sb.append("?");
+                            }
+                            sb.append("; ");
+                        }
+                    }
+                    sb.append("\n     ↳ level对象字段: ");
+                    for (java.lang.reflect.Field f : level.getClass().getDeclaredFields()) {
+                        f.setAccessible(true);
+                        sb.append(f.getName()).append("=");
+                        try {
+                            sb.append(f.get(level));
+                        } catch (Exception e) {
+                            sb.append("?");
+                        }
+                        sb.append(", ");
+                    }
+                } catch (Exception e) {
+                    sb.append("     dump level 异常: ").append(e.getMessage());
+                }
+                sb.append("\n");
             }
             sb.append("═══════════════════════════════════════════════");
             sendDebugLog("WATERFALL", sb.toString());
