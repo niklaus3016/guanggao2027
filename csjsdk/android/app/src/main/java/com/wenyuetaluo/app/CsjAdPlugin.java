@@ -254,6 +254,7 @@ public class CsjAdPlugin extends Plugin {
             
             @Override
             public void onSkippedVideo() {
+                notifyListeners("onSkippedVideo", new JSObject());
             }
         });
         

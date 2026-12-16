@@ -152,6 +152,7 @@ public class CsjAdPlugin extends Plugin {
                     public void onRewardVideoAdLoad(TTRewardVideoAd ad) {
                         sendDebugLog("SUCCESS", "广告加载成功: " + mCurrentAdId);
                         mRewardVideoAd = ad;
+                        dumpWaterfallInfo(ad, "onRewardVideoAdLoad");
                         setupAdListener(ad);
                         notifyListeners("onAdLoaded", new JSObject());
                     }
@@ -164,6 +165,7 @@ public class CsjAdPlugin extends Plugin {
                     public void onRewardVideoCached(TTRewardVideoAd ad) {
                         sendDebugLog("SUCCESS", "广告缓存成功: " + mCurrentAdId);
                         mRewardVideoAd = ad;
+                        dumpWaterfallInfo(ad, "onRewardVideoCached");
                         setupAdListener(ad);
                         notifyListeners("onVideoDownloadSuccess", new JSObject());
                     }
@@ -254,6 +256,8 @@ public class CsjAdPlugin extends Plugin {
             
             @Override
             public void onSkippedVideo() {
+                sendDebugLog("AD", "用户跳过广告");
+                notifyListeners("onSkippedVideo", new JSObject());
             }
         });
         
@@ -456,6 +460,140 @@ public class CsjAdPlugin extends Plugin {
         }
         
         sendDebugLog("ECPM", "ECPM=" + mLastAdRealEcpm + ", slotId=" + mHitSlotId + ", adn=" + mSdkName);
+    }
+
+    /**
+     * 【GroMore 瀑布流层级 dump】
+     * 反射获取 MediationManager，打印瀑布流每个 ADN 层级的加载详情：
+     *   - SDK 名称（gdt/bytedance/baidu/ks/sigmob 等）
+     *   - 该层级 slotId
+     *   - 是否加载成功
+     *   - eCPM
+     *   - 错误码/错误信息（失败时）
+     *   - 耗时
+     */
+    private void dumpWaterfallInfo(TTRewardVideoAd ad, String stage) {
+        try {
+            Object mediationManager = ad.getClass().getMethod("getMediationManager").invoke(ad);
+            if (mediationManager == null) {
+                sendDebugLog("WATERFALL", stage + " — MediationManager 为 null（非 GroMore 聚合广告）");
+                return;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.append(stage).append(" — 瀑布流层级详情:\n");
+
+            // 尝试多种可能的方法名获取层级列表
+            Object waterfallList = null;
+            String[] listMethodNames = {
+                "getMediationResult", "getLoadResult", "getMediationAdInfoList",
+                "getWaterfallInfo", "getAllMediationInfo", "getMediationLoadResult",
+                "getAdInfoList", "getRitListResult"
+            };
+            for (String methodName : listMethodNames) {
+                try {
+                    java.lang.reflect.Method m = mediationManager.getClass().getMethod(methodName);
+                    Object result = m.invoke(mediationManager);
+                    if (result instanceof java.util.List && !((java.util.List<?>) result).isEmpty()) {
+                        waterfallList = result;
+                        sb.append("  通过 ").append(methodName).append(" 获取到 ").append(((java.util.List<?>) result).size()).append(" 个层级\n");
+                        break;
+                    } else if (result != null) {
+                        // 返回的不是 List，可能是一个包装对象，尝试在里面找 List 字段
+                        java.lang.reflect.Field[] fields = result.getClass().getDeclaredFields();
+                        for (java.lang.reflect.Field f : fields) {
+                            if (java.util.List.class.isAssignableFrom(f.getType())) {
+                                f.setAccessible(true);
+                                Object innerList = f.get(result);
+                                if (innerList instanceof java.util.List && !((java.util.List<?>) innerList).isEmpty()) {
+                                    waterfallList = innerList;
+                                    sb.append("  通过 ").append(methodName).append(" → ").append(f.getName()).append(" 获取到 ").append(((java.util.List<?>) innerList).size()).append(" 个层级\n");
+                                    break;
+                                }
+                            }
+                        }
+                        if (waterfallList != null) break;
+                    }
+                } catch (NoSuchMethodException ignored) {
+                } catch (Exception e) {
+                    sb.append("  方法 ").append(methodName).append(" 调用异常: ").append(e.getMessage()).append("\n");
+                }
+            }
+
+            if (waterfallList == null) {
+                // 兜底：直接 dump MediationManager 的所有方法名，方便后续排查
+                sb.append("  未找到层级列表，尝试 dump MediationManager 可用方法:\n");
+                for (java.lang.reflect.Method m : mediationManager.getClass().getDeclaredMethods()) {
+                    sb.append("    - ").append(m.getName()).append("(");
+                    Class<?>[] pts = m.getParameterTypes();
+                    for (int i = 0; i < pts.length; i++) {
+                        if (i > 0) sb.append(", ");
+                        sb.append(pts[i].getSimpleName());
+                    }
+                    sb.append("): ").append(m.getReturnType().getSimpleName()).append("\n");
+                }
+                sendDebugLog("WATERFALL", sb.toString());
+                return;
+            }
+
+            // 遍历每个层级，尝试取关键字段
+            java.util.List<?> list = (java.util.List<?>) waterfallList;
+            sb.append("═══════════════════════════════════════════════\n");
+            for (int i = 0; i < list.size(); i++) {
+                Object level = list.get(i);
+                sb.append("  [").append(i + 1).append("] ");
+                dumpLevelInfo(sb, level);
+                sb.append("\n");
+            }
+            sb.append("═══════════════════════════════════════════════");
+            sendDebugLog("WATERFALL", sb.toString());
+
+        } catch (Exception e) {
+            sendDebugLog("WATERFALL", stage + " — dumpWaterfallInfo 异常: " + e.getMessage());
+        }
+    }
+
+    private void dumpLevelInfo(StringBuilder sb, Object level) {
+        try {
+            // 字段名 → 可能的 getter 方法名
+            String[][] fieldMappings = {
+                {"SDK", "sdkName", "getSdkName", "getAdnName", "getNetworkName", "getAdSourceName"},
+                {"slotId", "slotId", "getSlotId", "getRitId", "getCodeId", "getAdSlotId"},
+                {"成功", "success", "isSuccess", "isLoadSuccess", "isValid", "isHit"},
+                {"ecpm", "ecpm", "getEcpm", "getAdLevelEcpm", "getShowEcpm", "getLoadEcpm"},
+                {"errorCode", "errorCode", "getErrorCode", "getLoadErrorCode", "getCode"},
+                {"errorMsg", "errorMsg", "getErrorMsg", "getErrorMessage", "getMessage"},
+                {"耗时ms", "duration", "getDuration", "getLoadDuration", "getTimeCost", "getConsumeTime"},
+                {"price", "price", "getPrice", "getBidPrice", "getBidAmount"},
+            };
+
+            for (String[] mapping : fieldMappings) {
+                String label = mapping[0];
+                for (int j = 1; j < mapping.length; j++) {
+                    String methodName = mapping[j];
+                    try {
+                        java.lang.reflect.Method m = level.getClass().getMethod(methodName);
+                        Object val = m.invoke(level);
+                        if (val != null) {
+                            sb.append(label).append("=");
+                            if ("ecpm".equals(label.toLowerCase()) || "价格".equals(label)) {
+                                // eCPM 可能是对象，再 getEcpm
+                                try {
+                                    Object ecpmVal = val.getClass().getMethod("getEcpm").invoke(val);
+                                    if (ecpmVal != null) val = ecpmVal;
+                                } catch (Exception ignored) {}
+                            }
+                            sb.append(val);
+                            break;
+                        }
+                    } catch (NoSuchMethodException ignored) {
+                    } catch (Exception ignored) {}
+                }
+                sb.append(", ");
+            }
+        } catch (Exception e) {
+            sb.append("dumpLevelInfo 异常: ").append(e.getMessage());
+        }
     }
     
     @PluginMethod

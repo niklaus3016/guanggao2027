@@ -1226,6 +1226,7 @@ export function useAdManager(config: AdConfig) {
         try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
         try { videoDownloadHandle && videoDownloadHandle.remove && videoDownloadHandle.remove(); } catch {}
         try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
+        try { skippedListenerHandle && skippedListenerHandle.remove && skippedListenerHandle.remove(); } catch {}
         console.log(`🧹 [CSJ-TRY t=${Date.now()-t0}ms] cleanupListeners() — 全部 listener 已 remove`);
       };
 
@@ -1234,6 +1235,7 @@ export function useAdManager(config: AdConfig) {
         try { adFailedListenerHandle && adFailedListenerHandle.remove && adFailedListenerHandle.remove(); } catch {}
         try { videoDownloadHandle && videoDownloadHandle.remove && videoDownloadHandle.remove(); } catch {}
         try { debugLogHandle && debugLogHandle.remove && debugLogHandle.remove(); } catch {}
+        try { skippedListenerHandle && skippedListenerHandle.remove && skippedListenerHandle.remove(); } catch {}
         console.log(`🧹 [CSJ-TRY t=${Date.now()-t0}ms] cleanupExceptReward() — rewardVerify listener 保留中`);
       };
 
@@ -1309,6 +1311,23 @@ export function useAdManager(config: AdConfig) {
           }, 10000);
         });
         console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onAdClose 监听器已注册`);
+
+        // 【用户跳过】原生 GroMore onSkippedVideo 专门回调 —— 立刻 settle，不等 reward
+        let skippedListenerHandle: any = null;
+        try {
+          skippedListenerHandle = await CsjAd.addListener('onSkippedVideo', () => {
+            const dt = Date.now() - t0;
+            if (!checkSession()) return;
+            console.warn(`🚫 [CSJ-TRY t=${dt}ms] onSkippedVideo —— 用户主动跳过，立刻 reject，不再等待 reward`);
+            adClosedWithoutReward = true;
+            cleanupListeners();
+            settleOnce('reject', new Error('CSJ 广告已跳过'));
+          });
+          listenerHandles.push(skippedListenerHandle);
+          console.log(`[CSJ-TRY t=${Date.now()-t0}ms] ✓ onSkippedVideo 监听器已注册`);
+        } catch (err) {
+          console.warn(`⚠️ [CSJ-TRY] onSkippedVideo 监听注册失败:`, err);
+        }
 
         adFailedListenerHandle = await CsjAd.addListener('onAdFailed', (err: any) => {
           const dt = Date.now() - t0;
