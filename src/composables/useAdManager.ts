@@ -78,7 +78,7 @@ export function useAdManager(config: AdConfig) {
   let isPreloading = false; // 是否正在预加载
   let preloadingPromise: Promise<void> | null = null; // 预加载Promise，用于等待预加载完成
   
-  // 广告位分组配置（问月塔罗 1215批次 14位，13保价+1竞价）
+  // 广告位分组配置（问月塔罗 1215批次 15位，14保价+1竞价）
   const AD_GROUPS = {
     group1: [
       '20354590', // 保价1220
@@ -103,8 +103,9 @@ export function useAdManager(config: AdConfig) {
     group5: [
       '20354604', // 竞价 setfloor 2000
       '20344926', // 保价30
+      '21059341', // 保价20
     ],
-  }; // 共14个广告位（问月塔罗1215批次，13保价+1竞价）
+  }; // 共15个广告位（问月塔罗1215批次，14保价+1竞价）
   
   // 并行请求超时时间（毫秒）
   const PARALLEL_TIMEOUT = 2000;
@@ -223,6 +224,7 @@ export function useAdManager(config: AdConfig) {
       '20340737': [40, 50],     // 保价50
       '20354604': [26, 30],     // 竞价 setfloor 2000
       '20344926': [26, 30],     // 保价30
+      '21059341': [18, 20],     // 保价20
     };
 
     const range = ecpmRanges[slotId];
@@ -1123,6 +1125,7 @@ export function useAdManager(config: AdConfig) {
           } catch (csjError) {
             console.log('❌ CSJ 兜底也失败:', csjError);
             isProcessing = false;
+            smartPreload(); // CSJ 也挂了，必须重新拉起百度预加载，否则下一次还是直接进 CSJ 死循环
             reject(new Error('暂无合适广告'));
             return;
           }
@@ -1145,6 +1148,7 @@ export function useAdManager(config: AdConfig) {
       } catch (csjError) {
         console.log('❌ CSJ 兜底也失败:', csjError);
         isProcessing = false;
+        smartPreload(); // CSJ 也挂了，必须重新拉起百度预加载，否则下一次还是直接进 CSJ 死循环
         reject(new Error('暂无合适广告'));
         return;
       }
