@@ -486,6 +486,9 @@ public class CsjAdPlugin extends Plugin {
             // 尝试多种可能的方法名获取层级列表
             Object waterfallList = null;
             String[] listMethodNames = {
+                // 真实 API（从用户 dump 发现）
+                "getAdLoadInfo", "getCacheList",
+                // 猜测的方法名（兼容其他 GroMore 版本）
                 "getMediationResult", "getLoadResult", "getMediationAdInfoList",
                 "getWaterfallInfo", "getAllMediationInfo", "getMediationLoadResult",
                 "getAdInfoList", "getRitListResult"
